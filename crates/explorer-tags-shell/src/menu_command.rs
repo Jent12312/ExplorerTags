@@ -4,7 +4,8 @@ use windows::Win32::Foundation::{BOOL, E_INVALIDARG, E_OUTOFMEMORY};
 use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree, IBindCtx};
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Threading::{
-    CreateProcessW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateProcessW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTF_USESHOWWINDOW,
+    STARTUPINFOW,
 };
 use windows::Win32::System::SystemServices::SFGAO_FOLDER;
 use windows::Win32::UI::Shell::{
@@ -172,6 +173,8 @@ impl IExplorerCommand_Impl for MainMenuCommand_Impl {
         unsafe {
             let si = STARTUPINFOW {
                 cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+                dwFlags: STARTF_USESHOWWINDOW,
+                wShowWindow: 1, // SW_SHOWNORMAL
                 ..Default::default()
             };
             let mut pi = PROCESS_INFORMATION::default();

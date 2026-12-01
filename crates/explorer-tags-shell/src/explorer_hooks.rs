@@ -153,11 +153,7 @@ fn load_fx_from_disk_fallback() -> Option<ExplorerFxSnapshot> {
     #[derive(serde::Deserialize)]
     #[serde(default)]
     struct DiskFx {
-        backdrop_mode: String,
-        backdrop_tint_argb: String,
         hide_focus_rect: bool,
-        translucent_menus: bool,
-        translucent_explorer_views: bool,
         zebra_stripes: bool,
         zebra_opacity: u8,
         folder_size_enabled: bool,
@@ -169,13 +165,9 @@ fn load_fx_from_disk_fallback() -> Option<ExplorerFxSnapshot> {
     impl Default for DiskFx {
         fn default() -> Self {
             Self {
-                backdrop_mode: "none".to_string(),
-                backdrop_tint_argb: "3A202024".to_string(),
                 hide_focus_rect: false,
-                translucent_menus: false,
-                translucent_explorer_views: true,
                 zebra_stripes: false,
-                zebra_opacity: 8,
+                zebra_opacity: 10,
                 folder_size_enabled: true,
                 folder_sizes_in_system_column: true,
                 mix_folders_when_sorting: false,
@@ -189,11 +181,7 @@ fn load_fx_from_disk_fallback() -> Option<ExplorerFxSnapshot> {
     let text = std::fs::read_to_string(p).ok()?;
     let d: DiskFx = serde_json::from_str(&text).ok()?;
     let snap = ExplorerFxSnapshot {
-        backdrop_mode: d.backdrop_mode,
-        backdrop_tint_argb: d.backdrop_tint_argb,
         hide_focus_rect: d.hide_focus_rect,
-        translucent_menus: d.translucent_menus,
-        translucent_explorer_views: d.translucent_explorer_views,
         zebra_stripes: d.zebra_stripes,
         zebra_opacity: d.zebra_opacity,
         folder_sizes_in_system_column: d.folder_size_enabled && d.folder_sizes_in_system_column,
@@ -246,11 +234,7 @@ fn hook_worker_main() {
     loop {
         std::thread::sleep(Duration::from_millis(1200));
         if let Some(next_snap) = refresh_live_fx_once() {
-            if next_snap.backdrop_mode != last_snap.backdrop_mode
-                || next_snap.backdrop_tint_argb != last_snap.backdrop_tint_argb
-                || next_snap.hide_focus_rect != last_snap.hide_focus_rect
-                || next_snap.translucent_menus != last_snap.translucent_menus
-                || next_snap.translucent_explorer_views != last_snap.translucent_explorer_views
+            if next_snap.hide_focus_rect != last_snap.hide_focus_rect
                 || next_snap.zebra_stripes != last_snap.zebra_stripes
                 || next_snap.zebra_opacity != last_snap.zebra_opacity
             {

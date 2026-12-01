@@ -25,6 +25,7 @@ fn read_configured_theme_mode() -> String {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    std::env::set_var("SLINT_BACKEND", "winit-software");
     let app = AppWindow::new()?;
 
     let theme_mode = read_configured_theme_mode();
@@ -292,6 +293,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(ui) = app_weak.upgrade() {
                     ui.hide().ok();
                 }
+                let _ = slint::quit_event_loop();
                 return;
             }
 
@@ -318,6 +320,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(ui) = app_weak.upgrade() {
                 ui.hide().ok();
             }
+            let _ = slint::quit_event_loop();
         });
     }
 
@@ -334,6 +337,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(ui) = app_weak.upgrade() {
                 ui.hide().ok();
             }
+            let _ = slint::quit_event_loop();
         });
     }
 
@@ -348,6 +352,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(ui) = app_weak.upgrade() {
                 ui.hide().ok();
             }
+            let _ = slint::quit_event_loop();
         });
     }
 
@@ -362,6 +367,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(ui) = app_weak.upgrade() {
                 ui.hide().ok();
             }
+            let _ = slint::quit_event_loop();
         });
     }
 
@@ -371,6 +377,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(ui) = app_weak.upgrade() {
                 ui.hide().ok();
             }
+            let _ = slint::quit_event_loop();
         });
     }
 

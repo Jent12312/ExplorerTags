@@ -24,11 +24,7 @@ const MAX_FRAME_BYTES: usize = 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ExplorerFxSnapshot {
-    pub backdrop_mode: String,
-    pub backdrop_tint_argb: String,
     pub hide_focus_rect: bool,
-    pub translucent_menus: bool,
-    pub translucent_explorer_views: bool,
     pub zebra_stripes: bool,
     pub zebra_opacity: u8,
     pub folder_sizes_in_system_column: bool,
@@ -40,13 +36,9 @@ pub struct ExplorerFxSnapshot {
 impl Default for ExplorerFxSnapshot {
     fn default() -> Self {
         Self {
-            backdrop_mode: "none".to_string(),
-            backdrop_tint_argb: "3A202024".to_string(),
             hide_focus_rect: false,
-            translucent_menus: false,
-            translucent_explorer_views: true,
             zebra_stripes: false,
-            zebra_opacity: 8,
+            zebra_opacity: 10,
             folder_sizes_in_system_column: true,
             mix_folders_when_sorting: false,
             skip_system_folders: true,

@@ -305,11 +305,8 @@ export component SettingsWindow inherits Window {
     in-out property <int> fx-active-opacity: 92;
     in-out property <int> fx-inactive-opacity: 84;
     in-out property <int> fx-border-mode: 0;
-    in-out property <int> fx-backdrop-mode: 0;
     in-out property <bool> fx-always-on-top: false;
     in-out property <bool> fx-hide-focus-border: false;
-    in-out property <bool> fx-translucent-menus: false;
-    in-out property <bool> fx-translucent-views: true;
     in-out property <bool> fx-zebra-stripes: false;
     in-out property <bool> fx-folder-size-enabled: true;
     in-out property <int> fx-io-load: 0;
@@ -845,7 +842,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
-                // Секция 2: Эффекты стекла Windows 10 и Companion Mod
+                // Секция 2: Оформление списка файлов и модуль Проводника
                 Rectangle {
                     background: bg-panel;
                     border-radius: 8px;
@@ -857,64 +854,10 @@ export component SettingsWindow inherits Window {
                         spacing: 12px;
 
                         Text {
-                            text: "Эффект стекла (Acrylic / Blur) и чистый список файлов";
+                            text: "Оформление списка файлов и модуль Проводника";
                             font-size: 14px;
                             font-weight: 600;
                             color: text-primary;
-                        }
-
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-
-                            FluentButton {
-                                text: "Выключено";
-                                selected: fx-backdrop-mode == 0;
-                                dark-mode: dark-mode;
-                                accent: accent-color;
-                                clicked => {
-                                    fx-backdrop-mode = 0;
-                                    fx-config-changed();
-                                }
-                            }
-
-                            FluentButton {
-                                text: "Blur Behind";
-                                selected: fx-backdrop-mode == 1;
-                                dark-mode: dark-mode;
-                                accent: accent-color;
-                                clicked => {
-                                    fx-backdrop-mode = 1;
-                                    fx-config-changed();
-                                }
-                            }
-
-                            FluentButton {
-                                text: "Acrylic (Win10)";
-                                selected: fx-backdrop-mode == 2;
-                                dark-mode: dark-mode;
-                                accent: accent-color;
-                                clicked => {
-                                    fx-backdrop-mode = 2;
-                                    fx-config-changed();
-                                }
-                            }
-                        }
-
-                        ToggleSwitch {
-                            text: "Прозрачные панели и тулбары при эффекте стекла";
-                            checked <=> fx-translucent-views;
-                            dark-mode: dark-mode;
-                            accent: accent-color;
-                            toggled(val) => { fx-config-changed(); }
-                        }
-
-                        ToggleSwitch {
-                            text: "Полупрозрачные контекстные меню Проводника (Acrylic / Blur)";
-                            checked <=> fx-translucent-menus;
-                            dark-mode: dark-mode;
-                            accent: accent-color;
-                            toggled(val) => { fx-config-changed(); }
                         }
 
                         ToggleSwitch {

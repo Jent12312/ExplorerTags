@@ -10,7 +10,7 @@ mod quick_look;
 mod tray;
 
 use autostart::{is_autostart_enabled, set_autostart_enabled};
-use explorer_fx::{BackdropMode, BorderMode, ExplorerFxConfig};
+use explorer_fx::{BorderMode, ExplorerFxConfig};
 use explorer_tags_core::{
     detect_system_theme, format_size_human, get_or_create_tinted_icon, is_everything_ipc_available,
     read_item_tags, reset_item, resolve_folder_by_file_id, start_broker_server, BrokerRequest,
@@ -599,11 +599,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cfg.active_opacity = ui.get_fx_active_opacity().clamp(30, 100) as u8;
                 cfg.inactive_opacity = ui.get_fx_inactive_opacity().clamp(30, 100) as u8;
                 cfg.border_mode = BorderMode::from_index(ui.get_fx_border_mode());
-                cfg.backdrop_mode = BackdropMode::from_index(ui.get_fx_backdrop_mode());
                 cfg.always_on_top = ui.get_fx_always_on_top();
                 cfg.hide_focus_rect = ui.get_fx_hide_focus_border();
-                cfg.translucent_menus = ui.get_fx_translucent_menus();
-                cfg.translucent_explorer_views = ui.get_fx_translucent_views();
                 cfg.zebra_stripes = ui.get_fx_zebra_stripes();
                 cfg.folder_size_enabled = ui.get_fx_folder_size_enabled();
                 cfg.io_load = IoLoadProfile::from_index(ui.get_fx_io_load());
@@ -627,11 +624,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut cfg = explorer_fx::get_config();
             cfg.opacity_enabled = false;
             cfg.border_mode = BorderMode::Default;
-            cfg.backdrop_mode = BackdropMode::None;
             cfg.always_on_top = false;
             cfg.hide_focus_rect = false;
-            cfg.translucent_menus = false;
-            cfg.translucent_explorer_views = true;
             cfg.zebra_stripes = false;
             explorer_fx::update_config(cfg.clone());
             explorer_fx::restore_all_windows();
@@ -794,11 +788,8 @@ fn sync_fx_to_settings_ui(ui: &SettingsWindow, cfg: &ExplorerFxConfig) {
     ui.set_fx_active_opacity(cfg.active_opacity as i32);
     ui.set_fx_inactive_opacity(cfg.inactive_opacity as i32);
     ui.set_fx_border_mode(cfg.border_mode.as_index());
-    ui.set_fx_backdrop_mode(cfg.backdrop_mode.as_index());
     ui.set_fx_always_on_top(cfg.always_on_top);
     ui.set_fx_hide_focus_border(cfg.hide_focus_rect);
-    ui.set_fx_translucent_menus(cfg.translucent_menus);
-    ui.set_fx_translucent_views(cfg.translucent_explorer_views);
     ui.set_fx_zebra_stripes(cfg.zebra_stripes);
     ui.set_fx_folder_size_enabled(cfg.folder_size_enabled);
     ui.set_fx_io_load(cfg.io_load.as_index());

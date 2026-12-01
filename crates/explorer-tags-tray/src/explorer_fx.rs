@@ -47,40 +47,6 @@ impl BorderMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum BackdropMode {
-    None,
-    BlurBehind,
-    Acrylic,
-}
-
-impl BackdropMode {
-    pub fn as_index(self) -> i32 {
-        match self {
-            BackdropMode::None => 0,
-            BackdropMode::BlurBehind => 1,
-            BackdropMode::Acrylic => 2,
-        }
-    }
-
-    pub fn from_index(idx: i32) -> Self {
-        match idx {
-            1 => BackdropMode::BlurBehind,
-            2 => BackdropMode::Acrylic,
-            _ => BackdropMode::None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            BackdropMode::None => "none",
-            BackdropMode::BlurBehind => "blur",
-            BackdropMode::Acrylic => "acrylic",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ExplorerFxConfig {
@@ -93,11 +59,7 @@ pub struct ExplorerFxConfig {
     pub folder_size_enabled: bool,
     pub skip_system_folders: bool,
     pub skip_network_drives: bool,
-    pub backdrop_mode: BackdropMode,
-    pub backdrop_tint_argb: String,
     pub hide_focus_rect: bool,
-    pub translucent_menus: bool,
-    pub translucent_explorer_views: bool,
     pub zebra_stripes: bool,
     pub zebra_opacity: u8,
     pub io_load: IoLoadProfile,
@@ -118,13 +80,9 @@ impl Default for ExplorerFxConfig {
             folder_size_enabled: true,
             skip_system_folders: true,
             skip_network_drives: true,
-            backdrop_mode: BackdropMode::None,
-            backdrop_tint_argb: "3A202024".to_string(),
             hide_focus_rect: false,
-            translucent_menus: false,
-            translucent_explorer_views: true,
             zebra_stripes: false,
-            zebra_opacity: 8,
+            zebra_opacity: 10,
             io_load: IoLoadProfile::Low,
             folder_sizes_in_system_column: true,
             mix_folders_when_sorting: false,
@@ -161,11 +119,7 @@ impl ExplorerFxConfig {
 
     pub fn to_snapshot(&self) -> ExplorerFxSnapshot {
         ExplorerFxSnapshot {
-            backdrop_mode: self.backdrop_mode.as_str().to_string(),
-            backdrop_tint_argb: self.backdrop_tint_argb.clone(),
             hide_focus_rect: self.hide_focus_rect,
-            translucent_menus: self.translucent_menus,
-            translucent_explorer_views: self.translucent_explorer_views,
             zebra_stripes: self.zebra_stripes,
             zebra_opacity: self.zebra_opacity.clamp(2, 40),
             folder_sizes_in_system_column: self.folder_size_enabled && self.folder_sizes_in_system_column,
