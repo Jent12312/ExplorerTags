@@ -167,9 +167,19 @@ begin
 
     { Перезагружаем Проводник, чтобы он подхватил свежий ExplorerTags.dll и освободил .old файлы }
     Exec('taskkill.exe', '/f /im explorer.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(1500);
-    if FindWindowByClassName('Shell_TrayWnd') = 0 then
-      Exec('explorer.exe', '', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
+    Sleep(800);
+    Exec('taskkill.exe', '/f /im explorer.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(400);
+
+    { Запуск через планировщик (/IT) гарантирует старт оболочки на активном WinSta0\Default вне Job-объекта }
+    if Exec('cmd.exe', '/c schtasks /Create /TN "ExplorerTagsRestartShell" /TR "\"' + ExpandConstant('{win}\explorer.exe') + '\"" /SC ONCE /ST 00:00 /IT /F >nul 2>&1 && schtasks /Run /TN "ExplorerTagsRestartShell" >nul 2>&1 && ping -n 3 127.0.0.1 >nul & schtasks /Delete /TN "ExplorerTagsRestartShell" /F >nul 2>&1', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    begin
+      if ResultCode <> 0 then
+        Exec(ExpandConstant('{win}\explorer.exe'), '', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
+    end
+    else
+      Exec(ExpandConstant('{win}\explorer.exe'), '', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
+
     Sleep(1000);
     CleanupOldDlls();
   end;
