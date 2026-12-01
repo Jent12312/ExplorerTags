@@ -9,15 +9,30 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, GetCursorPos, GetSystemMetrics, LoadIconW, RegisterClassW,
-    RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenuEx, HICON, HMENU,
-    IDI_APPLICATION, MF_SEPARATOR, MF_STRING, SM_CXSMICON, SM_CYSMICON,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WNDCLASSW,
-    WS_OVERLAPPED, WM_USER, WM_LBUTTONUP, WM_RBUTTONUP,
+    DestroyWindow, FindWindowW, GetCursorPos, GetSystemMetrics, LoadIconW, PostMessageW,
+    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenuEx, HICON,
+    HMENU, IDI_APPLICATION, MF_SEPARATOR, MF_STRING, SM_CXSMICON, SM_CYSMICON, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WNDCLASSW, WM_LBUTTONUP, WM_RBUTTONUP, WM_USER,
+    WS_OVERLAPPED,
 };
 
 pub const WM_TRAY_CALLBACK: u32 = WM_USER + 200;
+pub const WM_WAKE_SETTINGS: u32 = WM_USER + 201;
 const TRAY_ID: u32 = 1;
+
+pub fn wake_existing_tray() -> bool {
+    let class_name: Vec<u16> = "ExplorerTagsTrayWndClass\0".encode_utf16().collect();
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(PCWSTR(class_name.as_ptr()), None) {
+            if !hwnd.0.is_null() {
+                let _ = SetForegroundWindow(hwnd);
+                let _ = PostMessageW(hwnd, WM_WAKE_SETTINGS, WPARAM(0), LPARAM(0));
+                return true;
+            }
+        }
+    }
+    false
+}
 
 struct SafeNid(NOTIFYICONDATAW);
 unsafe impl Send for SafeNid {}
@@ -149,6 +164,14 @@ unsafe extern "system" fn tray_wnd_proc(
         return LRESULT(0);
     }
 
+    if msg == WM_WAKE_SETTINGS {
+        let lock = TRAY_ACTION_CB.lock().unwrap();
+        if let Some(cb) = lock.as_ref() {
+            cb(1001);
+        }
+        return LRESULT(0);
+    }
+
     if msg == WM_TRAY_CALLBACK {
         let event = lparam.0 as u32;
         if event == WM_LBUTTONUP {
@@ -162,9 +185,9 @@ unsafe extern "system" fn tray_wnd_proc(
             let _ = SetForegroundWindow(hwnd);
 
             let hmenu = CreatePopupMenu().unwrap_or(HMENU::default());
-            let opt1: Vec<u16> = "⚙️ Параметры ExplorerTags\0".encode_utf16().collect();
-            let opt2: Vec<u16> = "📂 Открыть папку с иконками\0".encode_utf16().collect();
-            let opt3: Vec<u16> = "❌ Выход\0".encode_utf16().collect();
+            let opt1: Vec<u16> = "Параметры ExplorerTags\0".encode_utf16().collect();
+            let opt2: Vec<u16> = "Открыть папку с иконками\0".encode_utf16().collect();
+            let opt3: Vec<u16> = "Выход\0".encode_utf16().collect();
 
             AppendMenuW(hmenu, MF_STRING, 1001, PCWSTR(opt1.as_ptr())).ok();
             AppendMenuW(hmenu, MF_STRING, 1002, PCWSTR(opt2.as_ptr())).ok();

@@ -1,0 +1,723 @@
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, Once, RwLock};
+use std::time::{Duration, Instant};
+
+use explorer_tags_core::guids::{PKEY_EXPLORER_TAGS_PROJECT_TAG, PKEY_KEYWORDS};
+use explorer_tags_core::{
+    ensure_storage_symbols_resolved, extract_pe_rsds, load_cached_storage_offsets,
+    send_broker_request, system_windows_storage_path, BrokerRequest, BrokerResponse,
+    ExplorerFxSnapshot, StorageSymbolOffsets,
+};
+use minhook::MinHook;
+use windows::core::{w, Interface, IUnknown, HRESULT};
+use windows::Win32::Foundation::{SysAllocString, S_OK};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::LibraryLoader::{
+    GetModuleFileNameW, GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
+use windows::Win32::System::Variant::VariantClear;
+use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
+use windows::Win32::UI::Shell::{
+    IShellFolder, IShellFolder2, SHGetIDListFromObject, SHGetPathFromIDListEx, StrRetToBufW,
+    GPFIDL_DEFAULT, SHGDN_FORPARSING,
+};
+use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+
+const PKEY_SIZE_FMTID: windows::core::GUID =
+    windows::core::GUID::from_u128(0xB725F130_47EF_101A_A5F1_02608C9EEBAC);
+const PKEY_SIZE_PID: u32 = 12;
+const PDFF_ALWAYSKB: u32 = 0x0000_0004;
+const SFGAO_FOLDER_FLAG: u32 = 0x2000_0000;
+
+const VT_EMPTY: u16 = 0;
+const VT_BSTR: u16 = 8;
+const VT_UI8: u16 = 21;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawPropVariant {
+    vt: u16,
+    w1: u16,
+    w2: u16,
+    w3: u16,
+    uh_val: u64,
+    pad: u64,
+}
+
+type CfsGetSizeFn = unsafe extern "system" fn(*mut c_void, *const c_void, *const c_void, *mut RawPropVariant) -> HRESULT;
+type RecOpVoidFn = unsafe extern "system" fn(*mut c_void) -> HRESULT;
+type ItemGetValueFn = unsafe extern "system" fn(*mut c_void, *const c_void, i32, *const PROPERTYKEY, *mut RawPropVariant, *mut i32) -> HRESULT;
+type GetItemPropFn = unsafe extern "system" fn(*mut c_void, *mut c_void, *const c_void, i32, *const PROPERTYKEY, *mut i32, *mut RawPropVariant) -> HRESULT;
+type MapColToScidFn = unsafe extern "system" fn(*mut c_void, u32, *mut PROPERTYKEY) -> HRESULT;
+type GetDetailsExFn = unsafe extern "system" fn(*mut c_void, *const c_void, *const PROPERTYKEY, *mut RawPropVariant) -> HRESULT;
+type CompareIdsFn = unsafe extern "system" fn(*mut c_void, isize, *const c_void, *const c_void) -> HRESULT;
+
+type PsFormatForDisplayAllocFn = unsafe extern "system" fn(*const PROPERTYKEY, *const RawPropVariant, u32, *mut *mut u16) -> HRESULT;
+type PsFormatForDisplayFn = unsafe extern "system" fn(*const PROPERTYKEY, *const RawPropVariant, u32, *mut u16, u32) -> HRESULT;
+
+static START_ONCE: Once = Once::new();
+static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+static ORIG_CFS_GET_SIZE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_REC_PREPARE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_REC_DO: AtomicUsize = AtomicUsize::new(0);
+static ORIG_ITEM_GET_VALUE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_ITEM_PROP: AtomicUsize = AtomicUsize::new(0);
+static FN_MAP_COL_TO_SCID: AtomicUsize = AtomicUsize::new(0);
+static FN_GET_DETAILS_EX: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_DETAILS_EX: AtomicUsize = AtomicUsize::new(0);
+static ORIG_COMPARE_IDS: AtomicUsize = AtomicUsize::new(0);
+
+static ORIG_PS_FORMAT_ALLOC: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PS_FORMAT: AtomicUsize = AtomicUsize::new(0);
+
+static LIVE_FX: std::sync::OnceLock<RwLock<ExplorerFxSnapshot>> = std::sync::OnceLock::new();
+static LOCAL_SIZE_CACHE: std::sync::OnceLock<Mutex<HashMap<String, (u64, Instant)>>> = std::sync::OnceLock::new();
+static LOCAL_TAGS_CACHE: std::sync::OnceLock<Mutex<HashMap<String, (Vec<String>, Instant)>>> = std::sync::OnceLock::new();
+
+thread_local! {
+    static IN_REC_PREPARE: Cell<bool> = const { Cell::new(false) };
+    static IN_REC_DO: Cell<bool> = const { Cell::new(false) };
+    static IN_ITEM_GET_VALUE_SIZE: Cell<bool> = const { Cell::new(false) };
+}
+
+fn live_fx_lock() -> &'static RwLock<ExplorerFxSnapshot> {
+    LIVE_FX.get_or_init(|| RwLock::new(ExplorerFxSnapshot::default()))
+}
+
+pub fn live_fx_snapshot() -> ExplorerFxSnapshot {
+    live_fx_lock()
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+fn size_cache_lock() -> &'static Mutex<HashMap<String, (u64, Instant)>> {
+    LOCAL_SIZE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn tags_cache_lock() -> &'static Mutex<HashMap<String, (Vec<String>, Instant)>> {
+    LOCAL_TAGS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn is_pinned_in_explorer() -> bool {
+    HOOKS_INSTALLED.load(Ordering::SeqCst)
+}
+
+pub fn is_current_process_explorer() -> bool {
+    let mut buf = [0u16; 1024];
+    let len = unsafe { GetModuleFileNameW(None, &mut buf) } as usize;
+    if len == 0 {
+        return false;
+    }
+    let path = String::from_utf16_lossy(&buf[..len]);
+    path.rsplit(['\\', '/'])
+        .next()
+        .map(|name| name.eq_ignore_ascii_case("explorer.exe"))
+        .unwrap_or(false)
+}
+
+pub fn ensure_started_if_explorer() {
+    if !is_current_process_explorer() {
+        return;
+    }
+    START_ONCE.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("ExplorerTags-InProcHooks".to_string())
+            .spawn(hook_worker_main);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn ExplorerTagsStartHooks(_param: *mut c_void) -> u32 {
+    ensure_started_if_explorer();
+    0
+}
+
+fn refresh_live_fx_once() -> Option<ExplorerFxSnapshot> {
+    match send_broker_request(&BrokerRequest::GetFxConfig, 150) {
+        Some(BrokerResponse::FxConfig { config }) => {
+            if let Ok(mut w) = live_fx_lock().write() {
+                *w = config.clone();
+            }
+            Some(config)
+        }
+        _ => None,
+    }
+}
+
+fn load_fx_from_disk_fallback() -> Option<ExplorerFxSnapshot> {
+    #[derive(serde::Deserialize)]
+    #[serde(default)]
+    struct DiskFx {
+        backdrop_mode: String,
+        backdrop_tint_argb: String,
+        hide_focus_rect: bool,
+        translucent_menus: bool,
+        translucent_explorer_views: bool,
+        zebra_stripes: bool,
+        zebra_opacity: u8,
+        folder_size_enabled: bool,
+        folder_sizes_in_system_column: bool,
+        mix_folders_when_sorting: bool,
+        skip_system_folders: bool,
+        skip_network_drives: bool,
+    }
+    impl Default for DiskFx {
+        fn default() -> Self {
+            Self {
+                backdrop_mode: "none".to_string(),
+                backdrop_tint_argb: "3A202024".to_string(),
+                hide_focus_rect: false,
+                translucent_menus: false,
+                translucent_explorer_views: true,
+                zebra_stripes: false,
+                zebra_opacity: 8,
+                folder_size_enabled: true,
+                folder_sizes_in_system_column: true,
+                mix_folders_when_sorting: false,
+                skip_system_folders: true,
+                skip_network_drives: true,
+            }
+        }
+    }
+
+    let p = explorer_tags_core::TagsStore::app_data_dir().join("explorer_fx.json");
+    let text = std::fs::read_to_string(p).ok()?;
+    let d: DiskFx = serde_json::from_str(&text).ok()?;
+    let snap = ExplorerFxSnapshot {
+        backdrop_mode: d.backdrop_mode,
+        backdrop_tint_argb: d.backdrop_tint_argb,
+        hide_focus_rect: d.hide_focus_rect,
+        translucent_menus: d.translucent_menus,
+        translucent_explorer_views: d.translucent_explorer_views,
+        zebra_stripes: d.zebra_stripes,
+        zebra_opacity: d.zebra_opacity,
+        folder_sizes_in_system_column: d.folder_size_enabled && d.folder_sizes_in_system_column,
+        mix_folders_when_sorting: d.mix_folders_when_sorting,
+        skip_system_folders: d.skip_system_folders,
+        skip_network_drives: d.skip_network_drives,
+    };
+    if let Ok(mut w) = live_fx_lock().write() {
+        *w = snap.clone();
+    }
+    Some(snap)
+}
+
+fn resolve_storage_offsets_with_wait() -> Option<StorageSymbolOffsets> {
+    let info = extract_pe_rsds(&system_windows_storage_path()).ok()?;
+    if let Some(cached) = load_cached_storage_offsets(Some(&info.pdb_id)) {
+        return Some(cached);
+    }
+
+    // Даём трею до 15 секунд завершить скачивание/разбор PDB при первом запуске
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(500));
+        if let Some(cached) = load_cached_storage_offsets(Some(&info.pdb_id)) {
+            return Some(cached);
+        }
+    }
+
+    ensure_storage_symbols_resolved().ok()
+}
+
+fn hook_worker_main() {
+    if refresh_live_fx_once().is_none() {
+        let _ = load_fx_from_disk_fallback();
+    }
+
+    let storage_offsets = resolve_storage_offsets_with_wait();
+    unsafe {
+        if let Some(offsets) = storage_offsets {
+            install_storage_hooks(&offsets);
+        }
+        install_propsys_formatting_hooks();
+        crate::visual_hooks::install_visual_hooks();
+        let _ = MinHook::enable_all_hooks();
+    }
+
+    HOOKS_INSTALLED.store(true, Ordering::SeqCst);
+    crate::visual_hooks::refresh_all_explorer_windows();
+
+    let mut last_snap = live_fx_snapshot();
+    loop {
+        std::thread::sleep(Duration::from_millis(1200));
+        if let Some(next_snap) = refresh_live_fx_once() {
+            if next_snap.backdrop_mode != last_snap.backdrop_mode
+                || next_snap.backdrop_tint_argb != last_snap.backdrop_tint_argb
+                || next_snap.hide_focus_rect != last_snap.hide_focus_rect
+                || next_snap.translucent_menus != last_snap.translucent_menus
+                || next_snap.translucent_explorer_views != last_snap.translucent_explorer_views
+                || next_snap.zebra_stripes != last_snap.zebra_stripes
+                || next_snap.zebra_opacity != last_snap.zebra_opacity
+            {
+                last_snap = next_snap;
+                crate::visual_hooks::refresh_all_explorer_windows();
+            } else {
+                last_snap = next_snap;
+            }
+        }
+    }
+}
+
+unsafe fn install_storage_hooks(offsets: &StorageSymbolOffsets) {
+    let base = match GetModuleHandleW(w!("windows.storage.dll"))
+        .or_else(|_| LoadLibraryExW(w!("windows.storage.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32))
+    {
+        Ok(h) if !h.0.is_null() => h.0 as usize,
+        _ => return,
+    };
+
+    if offsets.cfs_get_size_rva != 0 {
+        let target = (base + offsets.cfs_get_size_rva as usize) as *mut c_void;
+        if let Ok(orig) = MinHook::create_hook(target, cfs_get_size_hook as _) {
+            ORIG_CFS_GET_SIZE.store(orig as usize, Ordering::SeqCst);
+        }
+    }
+
+    if let Some(rva) = offsets.recursive_prepare_rva {
+        let target = (base + rva as usize) as *mut c_void;
+        if let Ok(orig) = MinHook::create_hook(target, recursive_prepare_hook as _) {
+            ORIG_REC_PREPARE.store(orig as usize, Ordering::SeqCst);
+        }
+    }
+
+    if let Some(rva) = offsets.recursive_do_rva {
+        let target = (base + rva as usize) as *mut c_void;
+        if let Ok(orig) = MinHook::create_hook(target, recursive_do_hook as _) {
+            ORIG_REC_DO.store(orig as usize, Ordering::SeqCst);
+        }
+    }
+
+    if let Some(rva) = offsets.cdef_item_get_value_rva {
+        let target = (base + rva as usize) as *mut c_void;
+        if let Ok(orig) = MinHook::create_hook(target, item_get_value_hook as _) {
+            ORIG_ITEM_GET_VALUE.store(orig as usize, Ordering::SeqCst);
+        }
+    }
+
+    if let Some(rva) = offsets.cdef_get_item_property_rva {
+        let target = (base + rva as usize) as *mut c_void;
+        if let Ok(orig) = MinHook::create_hook(target, get_item_property_hook as _) {
+            ORIG_GET_ITEM_PROP.store(orig as usize, Ordering::SeqCst);
+        }
+    }
+
+    if let (Some(map_rva), Some(det_rva), Some(cmp_rva)) = (
+        offsets.cfs_map_column_to_scid_rva,
+        offsets.cfs_get_details_ex_rva,
+        offsets.cfs_compare_ids_rva,
+    ) {
+        FN_MAP_COL_TO_SCID.store(base + map_rva as usize, Ordering::SeqCst);
+        let det_target = (base + det_rva as usize) as *mut c_void;
+        if let Ok(orig) = MinHook::create_hook(det_target, cfs_get_details_ex_hook as _) {
+            ORIG_GET_DETAILS_EX.store(orig as usize, Ordering::SeqCst);
+            FN_GET_DETAILS_EX.store(orig as usize, Ordering::SeqCst);
+        } else {
+            FN_GET_DETAILS_EX.store(base + det_rva as usize, Ordering::SeqCst);
+        }
+        let target = (base + cmp_rva as usize) as *mut c_void;
+        if let Ok(orig) = MinHook::create_hook(target, cfs_compare_ids_hook as _) {
+            ORIG_COMPARE_IDS.store(orig as usize, Ordering::SeqCst);
+        }
+    }
+}
+
+unsafe fn install_propsys_formatting_hooks() {
+    let _ = LoadLibraryExW(w!("propsys.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if let Ok(orig) = MinHook::create_hook_api(
+        "propsys.dll",
+        "PSFormatForDisplayAlloc",
+        ps_format_for_display_alloc_hook as _,
+    ) {
+        ORIG_PS_FORMAT_ALLOC.store(orig as usize, Ordering::SeqCst);
+    }
+    if let Ok(orig) = MinHook::create_hook_api(
+        "propsys.dll",
+        "PSFormatForDisplay",
+        ps_format_for_display_hook as _,
+    ) {
+        ORIG_PS_FORMAT.store(orig as usize, Ordering::SeqCst);
+    }
+}
+
+fn is_pkey_size(key: &PROPERTYKEY) -> bool {
+    key.fmtid == PKEY_SIZE_FMTID && key.pid == PKEY_SIZE_PID
+}
+
+fn is_pkey_project_tag(key: &PROPERTYKEY) -> bool {
+    key.fmtid == PKEY_EXPLORER_TAGS_PROJECT_TAG.fmtid && key.pid == PKEY_EXPLORER_TAGS_PROJECT_TAG.pid
+}
+
+fn is_pkey_keywords(key: &PROPERTYKEY) -> bool {
+    key.fmtid == PKEY_KEYWORDS.fmtid && key.pid == PKEY_KEYWORDS.pid
+}
+
+fn query_cached_or_broker_size(path: &str) -> Option<u64> {
+    let key = path.trim_end_matches('\\').to_ascii_lowercase();
+    if let Ok(cache) = size_cache_lock().lock() {
+        if let Some((bytes, ts)) = cache.get(&key) {
+            if ts.elapsed() < Duration::from_millis(350) {
+                return Some(*bytes);
+            }
+        }
+    }
+
+    match send_broker_request(
+        &BrokerRequest::GetFolderSize {
+            path: path.to_string(),
+            allow_walk: false,
+        },
+        120,
+    ) {
+        Some(BrokerResponse::FolderSize {
+            found: true,
+            result: Some(res),
+            ..
+        }) => {
+            if let Ok(mut cache) = size_cache_lock().lock() {
+                if cache.len() > 512 {
+                    cache.clear();
+                }
+                cache.insert(key, (res.bytes, Instant::now()));
+            }
+            Some(res.bytes)
+        }
+        _ => None,
+    }
+}
+
+unsafe fn get_child_folder_path(p_cfs_folder: *mut c_void, itemid_child: *const c_void) -> Option<String> {
+    if p_cfs_folder.is_null() || itemid_child.is_null() {
+        return None;
+    }
+    let unk = IUnknown::from_raw_borrowed(&p_cfs_folder)?;
+    let sf2: IShellFolder2 = unk.cast().ok()?;
+    let child_sf2: IShellFolder2 = sf2
+        .BindToObject::<_, IShellFolder2>(itemid_child as *const ITEMIDLIST, None::<&windows::Win32::System::Com::IBindCtx>)
+        .ok()?;
+
+    let pidl = SHGetIDListFromObject(&child_sf2).ok()?;
+    let mut buf = vec![0u16; 1024];
+    let ok = SHGetPathFromIDListEx(pidl, &mut buf, GPFIDL_DEFAULT).as_bool();
+    CoTaskMemFree(Some(pidl as *const c_void));
+    if !ok {
+        return None;
+    }
+    let nul = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let path = String::from_utf16_lossy(&buf[..nul]);
+    Some(path.strip_prefix(r"\\?\").unwrap_or(&path).to_string())
+}
+
+unsafe extern "system" fn cfs_get_size_hook(
+    p_cfs_folder: *mut c_void,
+    itemid_child: *const c_void,
+    id_folder: *const c_void,
+    prop_variant: *mut RawPropVariant,
+) -> HRESULT {
+    let orig_addr = ORIG_CFS_GET_SIZE.load(Ordering::Relaxed);
+    let orig: CfsGetSizeFn = std::mem::transmute(orig_addr);
+    let hr = orig(p_cfs_folder, itemid_child, id_folder, prop_variant);
+
+    if IN_REC_PREPARE.with(|c| c.get())
+        || IN_REC_DO.with(|c| c.get())
+        || hr != S_OK
+        || prop_variant.is_null()
+        || (*prop_variant).vt != VT_EMPTY
+    {
+        return hr;
+    }
+
+    if !live_fx_snapshot().folder_sizes_in_system_column {
+        return hr;
+    }
+
+    if let Some(folder_path) = get_child_folder_path(p_cfs_folder, itemid_child) {
+        if let Some(bytes) = query_cached_or_broker_size(&folder_path) {
+            (*prop_variant).vt = VT_UI8;
+            (*prop_variant).w1 = 0;
+            (*prop_variant).w2 = 0;
+            (*prop_variant).w3 = 0;
+            (*prop_variant).uh_val = bytes;
+        }
+    }
+
+    S_OK
+}
+
+unsafe extern "system" fn recursive_prepare_hook(p_this: *mut c_void) -> HRESULT {
+    let orig: RecOpVoidFn = std::mem::transmute(ORIG_REC_PREPARE.load(Ordering::Relaxed));
+    IN_REC_PREPARE.with(|c| c.set(true));
+    let hr = orig(p_this);
+    IN_REC_PREPARE.with(|c| c.set(false));
+    hr
+}
+
+unsafe extern "system" fn recursive_do_hook(p_this: *mut c_void) -> HRESULT {
+    let orig: RecOpVoidFn = std::mem::transmute(ORIG_REC_DO.load(Ordering::Relaxed));
+    IN_REC_DO.with(|c| c.set(true));
+    let hr = orig(p_this);
+    IN_REC_DO.with(|c| c.set(false));
+    hr
+}
+
+unsafe extern "system" fn item_get_value_hook(
+    p_this: *mut c_void,
+    item_key: *const c_void,
+    value_access_mode: i32,
+    key: *const PROPERTYKEY,
+    prop_variant: *mut RawPropVariant,
+    value_state: *mut i32,
+) -> HRESULT {
+    let orig: ItemGetValueFn = std::mem::transmute(ORIG_ITEM_GET_VALUE.load(Ordering::Relaxed));
+    let prev = IN_ITEM_GET_VALUE_SIZE.with(|c| c.get());
+    let is_size = !key.is_null() && is_pkey_size(&*key);
+    IN_ITEM_GET_VALUE_SIZE.with(|c| c.set(is_size));
+    let hr = orig(p_this, item_key, value_access_mode, key, prop_variant, value_state);
+    IN_ITEM_GET_VALUE_SIZE.with(|c| c.set(prev));
+    hr
+}
+
+unsafe extern "system" fn get_item_property_hook(
+    p_this: *mut c_void,
+    item_store: *mut c_void,
+    item_key: *const c_void,
+    gip_type: i32,
+    key: *const PROPERTYKEY,
+    dirty: *mut i32,
+    prop_variant: *mut RawPropVariant,
+) -> HRESULT {
+    let orig: GetItemPropFn = std::mem::transmute(ORIG_GET_ITEM_PROP.load(Ordering::Relaxed));
+    let hr = orig(p_this, item_store, item_key, gip_type, key, dirty, prop_variant);
+
+    const GIP_EXTRACT: i32 = 0;
+    let in_size = IN_ITEM_GET_VALUE_SIZE.with(|c| c.get());
+    let is_dirty = !dirty.is_null() && *dirty != 0;
+    if !in_size
+        || gip_type == GIP_EXTRACT
+        || (hr.is_ok() && !is_dirty)
+        || key.is_null()
+        || !is_pkey_size(&*key)
+    {
+        return hr;
+    }
+
+    if !prop_variant.is_null() {
+        let _ = windows::Win32::System::Com::StructuredStorage::PropVariantClear(prop_variant as *mut _);
+    }
+    let next_hr = orig(p_this, item_store, item_key, GIP_EXTRACT, key, std::ptr::null_mut(), prop_variant);
+    if next_hr.is_ok() && !dirty.is_null() {
+        *dirty = 0;
+    }
+    next_hr
+}
+
+unsafe extern "system" fn ps_format_for_display_alloc_hook(
+    key: *const PROPERTYKEY,
+    propvar: *const RawPropVariant,
+    pdff: u32,
+    ppsz_display: *mut *mut u16,
+) -> HRESULT {
+    let orig: PsFormatForDisplayAllocFn =
+        std::mem::transmute(ORIG_PS_FORMAT_ALLOC.load(Ordering::Relaxed));
+    let mut flags = pdff;
+    if !key.is_null() && is_pkey_size(&*key) && (flags & PDFF_ALWAYSKB) != 0 {
+        flags &= !PDFF_ALWAYSKB;
+    }
+    orig(key, propvar, flags, ppsz_display)
+}
+
+unsafe extern "system" fn ps_format_for_display_hook(
+    key: *const PROPERTYKEY,
+    propvar: *const RawPropVariant,
+    pdff: u32,
+    pwsz_text: *mut u16,
+    cch_text: u32,
+) -> HRESULT {
+    let orig: PsFormatForDisplayFn = std::mem::transmute(ORIG_PS_FORMAT.load(Ordering::Relaxed));
+    let mut flags = pdff;
+    if !key.is_null() && is_pkey_size(&*key) && (flags & PDFF_ALWAYSKB) != 0 {
+        flags &= !PDFF_ALWAYSKB;
+    }
+    orig(key, propvar, flags, pwsz_text, cch_text)
+}
+
+unsafe fn is_child_folder(p_cfs_folder: *mut c_void, itemid: *const c_void) -> Option<bool> {
+    let unk = IUnknown::from_raw_borrowed(&p_cfs_folder)?;
+    let sf: IShellFolder = unk.cast().ok()?;
+    let pidls = [itemid as *const ITEMIDLIST];
+    let mut attrs = SFGAO_FOLDER_FLAG;
+    if sf.GetAttributesOf(&pidls, &mut attrs).is_err() {
+        return None;
+    }
+    Some((attrs & SFGAO_FOLDER_FLAG) != 0)
+}
+
+unsafe extern "system" fn cfs_compare_ids_hook(
+    p_cfs_folder: *mut c_void,
+    column: isize,
+    itemid1: *const c_void,
+    itemid2: *const c_void,
+) -> HRESULT {
+    let orig: CompareIdsFn = std::mem::transmute(ORIG_COMPARE_IDS.load(Ordering::Relaxed));
+    let snap = live_fx_snapshot();
+    let map_addr = FN_MAP_COL_TO_SCID.load(Ordering::Relaxed);
+    let det_addr = FN_GET_DETAILS_EX.load(Ordering::Relaxed);
+
+    if itemid1.is_null() || itemid2.is_null() || map_addr == 0 || det_addr == 0 {
+        return orig(p_cfs_folder, column, itemid1, itemid2);
+    }
+
+    let map_fn: MapColToScidFn = std::mem::transmute(map_addr);
+    let det_fn: GetDetailsExFn = std::mem::transmute(det_addr);
+
+    let mut col_key = PROPERTYKEY::default();
+    if map_fn(p_cfs_folder, (column as usize & 0xFFFF) as u32, &mut col_key).is_err()
+        || !is_pkey_size(&col_key)
+    {
+        return orig(p_cfs_folder, column, itemid1, itemid2);
+    }
+
+    if !snap.mix_folders_when_sorting {
+        let dir1 = is_child_folder(p_cfs_folder, itemid1);
+        let dir2 = is_child_folder(p_cfs_folder, itemid2);
+        // При раздельной сортировке сравниваем размеры только внутри пары «папка-папка»;
+        // пары «папка-файл» и «файл-файл» оставляем стандартному Проводнику.
+        if dir1 != Some(true) || dir2 != Some(true) {
+            return orig(p_cfs_folder, column, itemid1, itemid2);
+        }
+    }
+
+    let mut v1: RawPropVariant = std::mem::zeroed();
+    let mut v2: RawPropVariant = std::mem::zeroed();
+    let ok1 = det_fn(p_cfs_folder, itemid1, &col_key, &mut v1).is_ok() && v1.vt == VT_UI8;
+    let ok2 = det_fn(p_cfs_folder, itemid2, &col_key, &mut v2).is_ok() && v2.vt == VT_UI8;
+    let s1 = v1.uh_val;
+    let s2 = v2.uh_val;
+    let _ = VariantClear(&mut v1 as *mut RawPropVariant as *mut _);
+    let _ = VariantClear(&mut v2 as *mut RawPropVariant as *mut _);
+
+    match (ok1, ok2) {
+        (true, true) => {
+            if s1 > s2 {
+                HRESULT(1)
+            } else if s1 < s2 {
+                HRESULT(0xFFFF)
+            } else {
+                orig(p_cfs_folder, column, itemid1, itemid2)
+            }
+        }
+        (true, false) => HRESULT(1),
+        (false, true) => HRESULT(0xFFFF),
+        (false, false) => orig(p_cfs_folder, column, itemid1, itemid2),
+    }
+}
+
+unsafe fn get_child_fs_path(p_cfs_folder: *mut c_void, itemid_child: *const c_void) -> Option<String> {
+    if p_cfs_folder.is_null() || itemid_child.is_null() {
+        return None;
+    }
+    let unk = IUnknown::from_raw_borrowed(&p_cfs_folder)?;
+    let sf: IShellFolder = unk.cast().ok()?;
+    let mut strret = STRRET::default();
+    if sf
+        .GetDisplayNameOf(itemid_child as *const ITEMIDLIST, SHGDN_FORPARSING, &mut strret)
+        .is_err()
+    {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    if StrRetToBufW(&mut strret, Some(itemid_child as *const ITEMIDLIST), &mut buf).is_err() {
+        return None;
+    }
+    let nul = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let path = String::from_utf16_lossy(&buf[..nul]);
+    if path.is_empty() || path.starts_with("::") {
+        return None;
+    }
+    Some(path.strip_prefix(r"\\?\").unwrap_or(&path).to_string())
+}
+
+fn query_cached_or_broker_tags(path: &str) -> Vec<String> {
+    let key = path.trim_end_matches('\\').to_ascii_lowercase();
+    if let Ok(cache) = tags_cache_lock().lock() {
+        if let Some((tags, ts)) = cache.get(&key) {
+            if ts.elapsed() < Duration::from_millis(500) {
+                return tags.clone();
+            }
+        }
+    }
+
+    match send_broker_request(
+        &BrokerRequest::GetItemTags {
+            path: path.to_string(),
+        },
+        80,
+    ) {
+        Some(BrokerResponse::ItemTags { tags }) => {
+            if let Ok(mut cache) = tags_cache_lock().lock() {
+                if cache.len() > 512 {
+                    cache.clear();
+                }
+                cache.insert(key, (tags.clone(), Instant::now()));
+            }
+            tags
+        }
+        _ => Vec::new(),
+    }
+}
+
+unsafe extern "system" fn cfs_get_details_ex_hook(
+    p_cfs_folder: *mut c_void,
+    itemid: *const c_void,
+    scid: *const PROPERTYKEY,
+    prop_var: *mut RawPropVariant,
+) -> HRESULT {
+    let orig: GetDetailsExFn = std::mem::transmute(ORIG_GET_DETAILS_EX.load(Ordering::Relaxed));
+    let hr = orig(p_cfs_folder, itemid, scid, prop_var);
+    if scid.is_null() || prop_var.is_null() {
+        return hr;
+    }
+    let key = &*scid;
+    if !is_pkey_project_tag(key) && !is_pkey_keywords(key) {
+        return hr;
+    }
+    if hr.is_ok() && (*prop_var).vt != VT_EMPTY {
+        return hr;
+    }
+
+    if let Some(item_path) = get_child_fs_path(p_cfs_folder, itemid) {
+        let tags = query_cached_or_broker_tags(&item_path);
+        if !tags.is_empty() {
+            let joined = tags.join("; ");
+            let wide: Vec<u16> = joined.encode_utf16().chain(std::iter::once(0)).collect();
+            let bstr = SysAllocString(windows::core::PCWSTR(wide.as_ptr()));
+            if !bstr.is_empty() {
+                let _ = VariantClear(prop_var as *mut _);
+                (*prop_var).vt = VT_BSTR;
+                (*prop_var).w1 = 0;
+                (*prop_var).w2 = 0;
+                (*prop_var).w3 = 0;
+                (*prop_var).uh_val = bstr.into_raw() as u64;
+                return S_OK;
+            }
+        }
+    }
+
+    hr
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::core::{PROPVARIANT, VARIANT};
+
+    #[test]
+    fn test_raw_propvariant_matches_windows_abi_size() {
+        assert_eq!(std::mem::size_of::<RawPropVariant>(), std::mem::size_of::<PROPVARIANT>());
+        assert_eq!(std::mem::size_of::<RawPropVariant>(), std::mem::size_of::<VARIANT>());
+    }
+}

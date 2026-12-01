@@ -1,4 +1,4 @@
-import { ScrollView, ComboBox, LineEdit, Slider } from "std-widgets.slint";
+import { ScrollView, LineEdit, Slider } from "std-widgets.slint";
 
 export struct IconData {
     id: int,
@@ -10,28 +10,43 @@ export struct IconRow {
     items: [IconData],
 }
 
-// Универсальная кнопка в стиле Windows 11 Fluent Design
+export struct TagChipItem {
+    name: string,
+    has-color: bool,
+    chip-color: color,
+    selected: bool,
+}
+
+export struct TagChipRow {
+    items: [TagChipItem],
+}
+
 component FluentButton inherits Rectangle {
     in property <string> text: "Кнопка";
     in property <bool> primary: false;
     in property <bool> destructive: false;
     in property <bool> enabled: true;
+    in property <bool> dark-mode: true;
+    in property <color> accent: #0078d4;
     callback clicked();
 
-    border-radius: 5px;
+    border-radius: 6px;
     height: 32px;
     min-width: 72px;
     border-width: 1px;
 
-    background: !enabled ? #202022 :
-                primary ? (touch.pressed ? #005a9e : (touch.has-hover ? #106ebe : #0078d4)) :
-                destructive ? (touch.pressed ? #4a1c1c : (touch.has-hover ? #361717 : transparent)) :
-                (touch.pressed ? #323236 : (touch.has-hover ? #2e2e33 : #252528));
+    background: !enabled ? (dark-mode ? #202022 : #f4f4f5) :
+                primary ? (touch.pressed ? accent.darker(0.25) : (touch.has-hover ? accent.brighter(0.15) : accent)) :
+                destructive ? (touch.pressed ? (dark-mode ? #4a1c1c : #fecaca) : (touch.has-hover ? (dark-mode ? #361717 : #fee2e2) : transparent)) :
+                (touch.pressed ? (dark-mode ? #323236 : #e4e4e7) : (touch.has-hover ? (dark-mode ? #2e2e33 : #f4f4f5) : (dark-mode ? #252528 : #ffffff)));
 
-    border-color: !enabled ? #2a2a2d :
-                  primary ? (touch.pressed ? #004c87 : (touch.has-hover ? #006cc1 : #0078d4)) :
-                  destructive ? (touch.pressed ? #6b2424 : (touch.has-hover ? #541d1d : #401818)) :
-                  (touch.pressed ? #3e3e44 : (touch.has-hover ? #3c3c42 : #323236));
+    border-color: !enabled ? (dark-mode ? #2a2a2d : #e4e4e7) :
+                  primary ? accent :
+                  destructive ? (dark-mode ? #522020 : #fca5a5) :
+                  (touch.has-hover ? (dark-mode ? #42424a : #a1a1aa) : (dark-mode ? #323236 : #d4d4d8));
+
+    animate background { duration: 140ms; }
+    animate border-color { duration: 140ms; }
 
     touch := TouchArea {
         enabled: root.enabled;
@@ -47,10 +62,10 @@ component FluentButton inherits Rectangle {
             text: root.text;
             font-size: 13px;
             font-weight: root.primary ? 600 : 400;
-            color: !root.enabled ? #555558 :
+            color: !root.enabled ? #71717a :
                    root.primary ? #ffffff :
-                   root.destructive ? #f87171 :
-                   (touch.has-hover ? #ffffff : #d4d4d8);
+                   root.destructive ? (dark-mode ? #f87171 : #b91c1c) :
+                   (dark-mode ? (touch.has-hover ? #ffffff : #d4d4d8) : (touch.has-hover ? #09090b : #27272a));
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -59,23 +74,36 @@ component FluentButton inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "ExplorerTags";
-    preferred-width: 680px;
-    preferred-height: 540px;
-    min-width: 520px;
-    min-height: 460px;
-    background: #1c1c1e;
+    preferred-width: 700px;
+    preferred-height: 590px;
+    min-width: 540px;
+    min-height: 490px;
     default-font-family: "Segoe UI Variable, Segoe UI, sans-serif";
+
+    in-out property <bool> dark-mode: true;
+    in-out property <color> accent-color: #0078d4;
+
+    background: dark-mode ? #18181b : #f8fafc;
+
+    property <color> bg-panel: dark-mode ? #202024 : #ffffff;
+    property <color> bg-card: dark-mode ? #26262b : #f4f4f5;
+    property <color> border-subtle: dark-mode ? #2d2d34 : #e4e4e7;
+    property <color> border-card: dark-mode ? #34343c : #d4d4d8;
+    property <color> text-primary: dark-mode ? #f4f4f5 : #09090b;
+    property <color> text-secondary: dark-mode ? #d4d4d8 : #3f3f46;
+    property <color> text-muted: dark-mode ? #8e8e98 : #71717a;
 
     in property <string> folder-name: "Папка";
     in property <int> folder-count: 1;
     in property <string> current-tag: "";
     in property <bool> has-selection: true;
+    in property <bool> file-only-mode: false;
     in property <[IconRow]> icon-rows: [];
-    in property <[string]> tags: [];
+    in property <[TagChipRow]> tag-rows: [];
     in-out property <int> selected-icon-index: -1;
-    in-out property <int> selected-tag-index: 0;
     in property <image> preview-folder-icon;
-    in-out property <string> preview-tag-name: (selected-tag-index > 0 && selected-tag-index < tags.length) ? tags[selected-tag-index] : "";
+    in-out property <string> preview-tag-name: "";
+    in-out property <bool> has-selected-tags: false;
 
     in-out property <bool> show-custom-color: false;
     in-out property <string> custom-color-hex: "3B82F6";
@@ -85,27 +113,30 @@ export component AppWindow inherits Window {
 
     in-out property <bool> show-new-tag-dialog: false;
     in-out property <string> new-tag-input: "";
+    in-out property <string> new-tag-color-input: "";
 
-    out property <length> visible-grid-width: scroll-rect.width;
+    out property <length> visible-grid-width: root.width - 32px;
     in property <length> card-width: 135px;
 
     callback select-folder-clicked();
+    callback select-file-clicked();
     callback icon-selected(int);
     callback custom-color-selected(string);
     callback generate-color-clicked(string);
     callback open-system-color-picker();
     callback hsl-slider-changed(float, float);
-    callback apply-clicked(int, int); // icon-id, tag-index
+    callback tag-toggled(string);
+    callback apply-clicked(int); // icon-id (выбранные теги читаются на стороне Rust)
     callback remove-tag-clicked();
     callback remove-color-clicked();
     callback reset-all-clicked();
     callback cancel-clicked();
-    callback add-tag-confirmed(string);
-    callback delete-tag-clicked(int);
+    callback add-tag-confirmed(string, string);
+    callback delete-selected-tags-clicked();
 
     VerticalLayout {
         padding: 16px;
-        spacing: 14px;
+        spacing: 12px;
 
         // --- 1. Шапка: Живой интерактивный предпросмотр ---
         HorizontalLayout {
@@ -115,15 +146,16 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 spacing: 12px;
                 alignment: start;
+                horizontal-stretch: 1;
+                min-width: 0px;
 
-                // Крупный живой значок папки (меняется в реальном времени)
                 Rectangle {
                     width: 48px;
                     height: 48px;
                     border-radius: 8px;
-                    background: #242427;
+                    background: bg-card;
                     border-width: 1px;
-                    border-color: #343438;
+                    border-color: border-card;
 
                     Image {
                         source: preview-folder-icon;
@@ -136,25 +168,28 @@ export component AppWindow inherits Window {
 
                 VerticalLayout {
                     alignment: center;
-                    spacing: 3px;
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
 
                     Text {
-                        text: folder-count > 1 ? "Выделено папок: " + folder-count : folder-name;
+                        text: folder-count > 1 ? "Выделено объектов: " + folder-count : folder-name;
                         font-size: 15px;
                         font-weight: 600;
-                        color: #f4f4f5;
+                        color: text-primary;
                         overflow: elide;
                     }
 
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
+                        min-width: 0px;
 
                         if preview-tag-name != "" : Rectangle {
                             border-radius: 4px;
-                            background: #0078d41a;
+                            background: transparent;
                             border-width: 1px;
-                            border-color: #0078d466;
+                            border-color: accent-color;
 
                             HorizontalLayout {
                                 padding-left: 8px;
@@ -166,35 +201,49 @@ export component AppWindow inherits Window {
                                     text: preview-tag-name;
                                     font-size: 11px;
                                     font-weight: 500;
-                                    color: #60a5fa;
+                                    color: accent-color;
+                                    overflow: elide;
                                     vertical-alignment: center;
                                 }
                             }
                         }
 
                         if preview-tag-name == "" : Text {
-                            text: current-tag != "" ? "Текущий тег: " + current-tag : "Тег не назначен";
+                            text: current-tag != "" ? "Текущие теги: " + current-tag : "Теги не назначены";
                             font-size: 12px;
-                            color: #71717a;
+                            color: text-muted;
+                            overflow: elide;
                         }
                     }
                 }
             }
 
-            if !has-selection : FluentButton {
-                text: "Выбрать папку...";
-                clicked => { select-folder-clicked(); }
+            if !has-selection : HorizontalLayout {
+                spacing: 8px;
+
+                FluentButton {
+                    text: "Выбрать папку...";
+                    dark-mode: dark-mode;
+                    accent: accent-color;
+                    clicked => { select-folder-clicked(); }
+                }
+
+                FluentButton {
+                    text: "Выбрать файл...";
+                    dark-mode: dark-mode;
+                    accent: accent-color;
+                    clicked => { select-file-clicked(); }
+                }
             }
         }
 
-        // Разделитель
         Rectangle {
             height: 1px;
-            background: #27272a;
+            background: border-subtle;
         }
 
-        // --- 2. Блок: Выбор цвета папки ---
-        VerticalLayout {
+        // --- 2. Блок: Выбор цвета папки (скрыт при выделении только файлов) ---
+        if !file-only-mode : VerticalLayout {
             spacing: 8px;
             vertical-stretch: 1;
 
@@ -205,12 +254,14 @@ export component AppWindow inherits Window {
                     text: "Цвет папки:";
                     font-size: 13px;
                     font-weight: 500;
-                    color: #a1a1aa;
+                    color: text-secondary;
                     vertical-alignment: center;
                 }
 
                 FluentButton {
-                    text: show-custom-color ? "Стандартные иконки" : "🎨 Свой цвет (RGB)";
+                    text: show-custom-color ? "Стандартные иконки" : "Свой цвет (RGB)";
+                    dark-mode: dark-mode;
+                    accent: accent-color;
                     clicked => {
                         show-custom-color = !show-custom-color;
                     }
@@ -218,10 +269,10 @@ export component AppWindow inherits Window {
             }
 
             scroll-rect := Rectangle {
-                background: #202023;
+                background: bg-panel;
                 border-radius: 8px;
                 border-width: 1px;
-                border-color: #2e2e33;
+                border-color: border-subtle;
                 clip: true;
 
                 if show-custom-color : VerticalLayout {
@@ -229,14 +280,15 @@ export component AppWindow inherits Window {
                     spacing: 12px;
                     alignment: start;
 
-                    // 1. Быстрый вызов системной палитры Windows
                     HorizontalLayout {
                         spacing: 12px;
                         alignment: center;
 
                         FluentButton {
-                            text: "🎨 Полная палитра Windows...";
+                            text: "Палитра Windows...";
                             primary: true;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
                             clicked => {
                                 root.open-system-color-picker();
                             }
@@ -248,11 +300,10 @@ export component AppWindow inherits Window {
                             border-radius: 6px;
                             background: @linear-gradient(90deg, #ef4444 0%, #f59e0b 25%, #10b981 50%, #3b82f6 75%, #8b5cf6 100%);
                             border-width: 1px;
-                            border-color: #ffffff33;
+                            border-color: border-card;
                         }
                     }
 
-                    // 2. Интерактивные ползунки Оттенок и Яркость
                     VerticalLayout {
                         spacing: 8px;
                         padding-left: 16px;
@@ -263,10 +314,10 @@ export component AppWindow inherits Window {
                             alignment: center;
 
                             Text {
-                                text: "Оттенок (цвет):";
+                                text: "Оттенок:";
                                 font-size: 12px;
-                                color: #d4d4d8;
-                                width: 100px;
+                                color: text-secondary;
+                                width: 84px;
                                 vertical-alignment: center;
                             }
 
@@ -288,8 +339,8 @@ export component AppWindow inherits Window {
                             Text {
                                 text: "Яркость:";
                                 font-size: 12px;
-                                color: #d4d4d8;
-                                width: 100px;
+                                color: text-secondary;
+                                width: 84px;
                                 vertical-alignment: center;
                             }
 
@@ -305,33 +356,31 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // 3. Каталог готовых дизайнерских оттенков Windows 11
                     VerticalLayout {
                         spacing: 6px;
                         alignment: center;
 
                         Text {
-                            text: "Готовые дизайнерские оттенки:";
+                            text: "Готовые оттенки:";
                             font-size: 12px;
-                            color: #a1a1aa;
+                            color: text-muted;
                             horizontal-alignment: center;
                         }
 
-                        // Ряд 1: Яркие акценты
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: center;
                             for hex in ["EF4444", "F97316", "F59E0B", "10B981", "06B6D4", "0EA5E9", "3B82F6", "8B5CF6"] : Rectangle {
                                 width: 26px;
                                 height: 26px;
-                                border-radius: 13px;
+                                border-radius: 6px;
                                 border-width: custom-color-hex == hex ? 2px : 1px;
-                                border-color: custom-color-hex == hex ? #ffffff : #ffffff33;
+                                border-color: custom-color-hex == hex ? text-primary : border-card;
 
                                 Rectangle {
                                     width: 18px;
                                     height: 18px;
-                                    border-radius: 9px;
+                                    border-radius: 4px;
                                     background: hex == "EF4444" ? #ef4444 :
                                                 hex == "F97316" ? #f97316 :
                                                 hex == "F59E0B" ? #f59e0b :
@@ -350,21 +399,20 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Ряд 2: Пастельные / Мягкие
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: center;
                             for hex in ["FB7185", "FDBA74", "A3E635", "6EE7B7", "67E8F9", "C4B5FD", "F472B6", "E879F9"] : Rectangle {
                                 width: 26px;
                                 height: 26px;
-                                border-radius: 13px;
+                                border-radius: 6px;
                                 border-width: custom-color-hex == hex ? 2px : 1px;
-                                border-color: custom-color-hex == hex ? #ffffff : #ffffff33;
+                                border-color: custom-color-hex == hex ? text-primary : border-card;
 
                                 Rectangle {
                                     width: 18px;
                                     height: 18px;
-                                    border-radius: 9px;
+                                    border-radius: 4px;
                                     background: hex == "FB7185" ? #fb7185 :
                                                 hex == "FDBA74" ? #fdba74 :
                                                 hex == "A3E635" ? #a3e635 :
@@ -383,21 +431,20 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // Ряд 3: Строгие / Глубокие
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: center;
                             for hex in ["991B1B", "C2410C", "4D7C0F", "065F46", "3730A3", "581C87", "78350F", "475569"] : Rectangle {
                                 width: 26px;
                                 height: 26px;
-                                border-radius: 13px;
+                                border-radius: 6px;
                                 border-width: custom-color-hex == hex ? 2px : 1px;
-                                border-color: custom-color-hex == hex ? #ffffff : #ffffff33;
+                                border-color: custom-color-hex == hex ? text-primary : border-card;
 
                                 Rectangle {
                                     width: 18px;
                                     height: 18px;
-                                    border-radius: 9px;
+                                    border-radius: 4px;
                                     background: hex == "991B1B" ? #991b1b :
                                                 hex == "C2410C" ? #c2410c :
                                                 hex == "4D7C0F" ? #4d7c0f :
@@ -417,15 +464,14 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    // 4. Поле прямого ввода HEX (для вставки из буфера)
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: center;
 
                         Text {
-                            text: "Код цвета: #";
+                            text: "HEX: #";
                             font-size: 13px;
-                            color: #a1a1aa;
+                            color: text-muted;
                             vertical-alignment: center;
                         }
 
@@ -437,6 +483,8 @@ export component AppWindow inherits Window {
 
                         FluentButton {
                             text: "Задать";
+                            dark-mode: dark-mode;
+                            accent: accent-color;
                             clicked => {
                                 generate-color-clicked(custom-color-hex);
                             }
@@ -458,11 +506,11 @@ export component AppWindow inherits Window {
                                 height: 44px;
                                 width: root.card-width;
                                 border-radius: 6px;
-                                background: selected-icon-index == icon.id ? #133355 :
-                                            (touch-icon.pressed ? #2c2c31 : (touch-icon.has-hover ? #2a2a2f : #252528));
+                                background: selected-icon-index == icon.id ? (dark-mode ? #1e3248 : #dbeafe) :
+                                            (touch-icon.pressed ? (dark-mode ? #2c2c31 : #e4e4e7) : (touch-icon.has-hover ? (dark-mode ? #2a2a2f : #f4f4f5) : bg-card));
                                 border-width: 1px;
-                                border-color: selected-icon-index == icon.id ? #0078d4 :
-                                              (touch-icon.has-hover ? #3a3a40 : #2c2c30);
+                                border-color: selected-icon-index == icon.id ? accent-color :
+                                              (touch-icon.has-hover ? border-card : border-subtle);
 
                                 touch-icon := TouchArea {
                                     clicked => {
@@ -475,7 +523,6 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                // Горизонтальное расположение: иконка слева, название справа
                                 HorizontalLayout {
                                     padding-left: 8px;
                                     padding-right: 8px;
@@ -495,7 +542,7 @@ export component AppWindow inherits Window {
                                         text: icon.title;
                                         font-size: 12px;
                                         font-weight: 500;
-                                        color: selected-icon-index == icon.id ? #ffffff : #d4d4d8;
+                                        color: selected-icon-index == icon.id ? text-primary : text-secondary;
                                         vertical-alignment: center;
                                         horizontal-alignment: left;
                                         horizontal-stretch: 1;
@@ -509,18 +556,19 @@ export component AppWindow inherits Window {
             }
         }
 
-        // --- 3. Блок: Выбор тега проекта ---
+        // --- 3. Блок: Мультивыбор тегов проекта ---
         VerticalLayout {
             spacing: 8px;
+            vertical-stretch: file-only-mode ? 1 : 0;
 
             HorizontalLayout {
                 alignment: space-between;
 
                 Text {
-                    text: "Тег проекта:";
+                    text: "Теги проекта (можно выбрать несколько):";
                     font-size: 13px;
                     font-weight: 500;
-                    color: #a1a1aa;
+                    color: text-secondary;
                     vertical-alignment: center;
                 }
 
@@ -529,73 +577,140 @@ export component AppWindow inherits Window {
 
                     FluentButton {
                         text: "Новый тег";
+                        dark-mode: dark-mode;
+                        accent: accent-color;
                         clicked => {
                             new-tag-input = "";
+                            new-tag-color-input = "";
                             show-new-tag-dialog = true;
                         }
                     }
 
-                    if selected-tag-index > 0 : FluentButton {
-                        text: "Удалить";
+                    if has-selected-tags : FluentButton {
+                        text: "Удалить выбранные";
                         destructive: true;
+                        dark-mode: dark-mode;
                         clicked => {
-                            delete-tag-clicked(selected-tag-index - 1);
+                            delete-selected-tags-clicked();
                         }
                     }
                 }
             }
 
-            ComboBox {
-                model: tags;
-                current-index <=> selected-tag-index;
-                height: 34px;
+            Rectangle {
+                height: file-only-mode ? 240px : 92px;
+                vertical-stretch: file-only-mode ? 1 : 0;
+                background: bg-panel;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: border-subtle;
+                clip: true;
+
+                ScrollView {
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+                        alignment: start;
+
+                        for crow in tag-rows : HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+
+                            for chip in crow.items : Rectangle {
+                                height: 28px;
+                                border-radius: 6px;
+                                background: chip.selected ? (dark-mode ? #1d2d42 : #e0f2fe) : transparent;
+                                border-width: 1px;
+                                border-color: chip.selected ? (chip.has-color ? chip.chip-color : accent-color) : border-card;
+
+                                animate border-color { duration: 120ms; }
+                                animate background { duration: 120ms; }
+
+                                TouchArea {
+                                    clicked => {
+                                        tag-toggled(chip.name);
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 10px;
+                                    spacing: 6px;
+                                    alignment: center;
+
+                                    if chip.has-color : Rectangle {
+                                        width: 3px;
+                                        height: 14px;
+                                        y: (parent.height - 14px) / 2;
+                                        border-radius: 2px;
+                                        background: chip.chip-color;
+                                    }
+
+                                    Text {
+                                        text: chip.selected ? "✓ " + chip.name : chip.name;
+                                        font-size: 12px;
+                                        font-weight: chip.selected ? 600 : 400;
+                                        color: chip.selected ? text-primary : text-secondary;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Разделитель
         Rectangle {
             height: 1px;
-            background: #27272a;
+            background: border-subtle;
         }
 
         // --- 4. Подвал: кнопки действий ---
         HorizontalLayout {
             alignment: space-between;
 
-            // Левая группа: сброс цвета и тега
             HorizontalLayout {
                 spacing: 8px;
 
-                FluentButton {
+                if !file-only-mode : FluentButton {
                     text: "Снять цвет";
+                    dark-mode: dark-mode;
+                    accent: accent-color;
                     clicked => { remove-color-clicked(); }
                 }
 
                 FluentButton {
-                    text: "Снять тег";
+                    text: "Снять теги";
+                    dark-mode: dark-mode;
+                    accent: accent-color;
                     clicked => { remove-tag-clicked(); }
                 }
 
                 FluentButton {
                     text: "Сбросить всё";
                     destructive: true;
+                    dark-mode: dark-mode;
                     clicked => { reset-all-clicked(); }
                 }
             }
 
-            // Правая группа: подтверждение / отмена
             HorizontalLayout {
                 spacing: 10px;
 
                 FluentButton {
                     text: "Отмена";
+                    dark-mode: dark-mode;
+                    accent: accent-color;
                     clicked => { cancel-clicked(); }
                 }
 
                 FluentButton {
                     text: "Применить";
                     primary: true;
-                    clicked => { apply-clicked(selected-icon-index, selected-tag-index); }
+                    dark-mode: dark-mode;
+                    accent: accent-color;
+                    clicked => { apply-clicked(selected-icon-index); }
                 }
             }
         }
@@ -607,41 +722,45 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
 
-        TouchArea {
-            // Блокировка кликов сквозь подложку
-        }
+        TouchArea {}
 
         Rectangle {
-            width: 360px;
-            height: 160px;
-            background: #222225;
+            width: 380px;
+            height: 204px;
+            background: bg-panel;
             border-radius: 8px;
             border-width: 1px;
-            border-color: #38383e;
+            border-color: border-card;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
 
             VerticalLayout {
                 padding: 18px;
-                spacing: 14px;
+                spacing: 12px;
 
                 Text {
                     text: "Новый тег проекта";
                     font-size: 15px;
                     font-weight: 600;
-                    color: #f4f4f5;
+                    color: text-primary;
                 }
 
                 tag-input := LineEdit {
                     text <=> new-tag-input;
-                    placeholder-text: "Например: Релиз или В разработке";
+                    placeholder-text: "Название (например: Релиз или В работе)";
                     height: 34px;
                     accepted => {
                         if new-tag-input != "" {
                             show-new-tag-dialog = false;
-                            add-tag-confirmed(new-tag-input);
+                            add-tag-confirmed(new-tag-input, new-tag-color-input);
                         }
                     }
+                }
+
+                LineEdit {
+                    text <=> new-tag-color-input;
+                    placeholder-text: "Цвет папки по умолчанию: #3B82F6 (опционально)";
+                    height: 32px;
                 }
 
                 HorizontalLayout {
@@ -650,6 +769,8 @@ export component AppWindow inherits Window {
 
                     FluentButton {
                         text: "Отмена";
+                        dark-mode: dark-mode;
+                        accent: accent-color;
                         clicked => {
                             show-new-tag-dialog = false;
                         }
@@ -658,10 +779,12 @@ export component AppWindow inherits Window {
                     FluentButton {
                         text: "Добавить";
                         primary: true;
+                        dark-mode: dark-mode;
+                        accent: accent-color;
                         clicked => {
                             if new-tag-input != "" {
                                 show-new-tag-dialog = false;
-                                add-tag-confirmed(new-tag-input);
+                                add-tag-confirmed(new-tag-input, new-tag-color-input);
                             }
                         }
                     }

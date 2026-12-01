@@ -23,6 +23,7 @@ impl Drop for ClassFactory {
 }
 
 impl IClassFactory_Impl for ClassFactory_Impl {
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     fn CreateInstance(
         &self,
         punkouter: Option<&IUnknown>,

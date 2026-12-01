@@ -3,19 +3,33 @@ name = "explorer-tags-core"
 version = "2.0.0"
 edition = "2021"
 
+[lints]
+workspace = true
+
 [dependencies]
 windows = { version = "0.58", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_UI_Shell",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_DataExchange",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
     "Win32_System_SystemServices",
+    "Win32_System_Threading",
 ] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 rusqlite = { version = "0.32", features = ["bundled"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+pdb = "0.8"
+msvc-demangler = "0.11"
 
 [dev-dependencies]
 tempfile = "3.17"

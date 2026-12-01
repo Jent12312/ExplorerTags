@@ -1,9 +1,13 @@
 #![allow(non_snake_case)]
 
 pub mod class_factory;
+pub mod explorer_hooks;
 pub mod menu_command;
 pub mod property_handler;
 pub mod registration;
+pub mod visual_hooks;
+
+pub use explorer_hooks::ExplorerTagsStartHooks;
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 use class_factory::ClassFactory;
@@ -15,7 +19,6 @@ use windows::Win32::Foundation::{
     BOOL, CLASS_E_CLASSNOTAVAILABLE, E_POINTER, HINSTANCE, HMODULE, S_FALSE, S_OK,
 };
 use windows::Win32::System::Com::IClassFactory;
-use windows::Win32::System::LibraryLoader::DisableThreadLibraryCalls;
 
 static DLL_REF_COUNT: AtomicIsize = AtomicIsize::new(0);
 static mut HMODULE_INSTANCE: HINSTANCE = HINSTANCE(std::ptr::null_mut());
@@ -50,13 +53,15 @@ pub unsafe extern "system" fn DllMain(
     const DLL_PROCESS_ATTACH: u32 = 1;
     if reason == DLL_PROCESS_ATTACH {
         HMODULE_INSTANCE = hinst;
-        DisableThreadLibraryCalls(HMODULE(hinst.0)).ok();
     }
     BOOL(1)
 }
 
 #[no_mangle]
 pub unsafe extern "system" fn DllCanUnloadNow() -> HRESULT {
+    if explorer_hooks::is_pinned_in_explorer() {
+        return S_FALSE;
+    }
     if DLL_REF_COUNT.load(Ordering::SeqCst) == 0 {
         S_OK
     } else {

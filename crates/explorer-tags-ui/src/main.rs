@@ -5,20 +5,42 @@ slint::include_modules!();
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, VecModel};
 use explorer_tags_core::{
-    apply_folder_settings, get_folder_state, remove_folder_color, remove_folder_tag, reset_folder,
-    TagsStore,
+    apply_item_settings, detect_system_theme, get_item_state, get_or_create_tinted_icon,
+    parse_tag_list, remove_folder_color, remove_item_tags, reset_item, TagsStore,
 };
+use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, VecModel};
+
+fn read_configured_theme_mode() -> String {
+    let cfg_path = TagsStore::app_data_dir().join("explorer_fx.json");
+    if let Ok(content) = std::fs::read_to_string(cfg_path) {
+        if content.contains("\"theme_mode\": \"dark\"") || content.contains("\"theme_mode\":\"dark\"") {
+            return "dark".to_string();
+        }
+        if content.contains("\"theme_mode\": \"light\"") || content.contains("\"theme_mode\":\"light\"") {
+            return "light".to_string();
+        }
+    }
+    "auto".to_string()
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = AppWindow::new()?;
 
-    // 1. Получаем пути переданных папок
+    let theme_mode = read_configured_theme_mode();
+    let theme = detect_system_theme(&theme_mode);
+    app.set_dark_mode(theme.is_dark);
+    app.set_accent_color(slint::Color::from_rgb_u8(
+        theme.accent_rgb[0],
+        theme.accent_rgb[1],
+        theme.accent_rgb[2],
+    ));
+
+    // 1. Получаем пути переданных папок и файлов
     let target_folders: Vec<PathBuf> = std::env::args()
         .skip(1)
         .map(PathBuf::from)
-        .filter(|p| p.is_dir())
+        .filter(|p| p.is_dir() || p.is_file())
         .collect();
 
     // 2. Загружаем иконки
@@ -27,285 +49,420 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let loaded_icons_rc = Rc::new(loaded_icons);
     let initial_icon_rc = Rc::new(RefCell::new(None::<slint::Image>));
 
-    // Инициализируем сетку (по умолчанию 0 колонок при старте)
     let mut current_cols = 0;
-    recompute_icon_rows(&app, &loaded_icons_rc, 600.0, &mut current_cols);
+    recompute_icon_rows(&app, &loaded_icons_rc, 620.0, &mut current_cols);
 
-    // 3. Загружаем теги
+    // 3. Загружаем теги и состояние выделения
     let tags_store = Rc::new(RefCell::new(TagsStore::load()));
-    refresh_tags_in_ui(&app, &tags_store.borrow().tags());
+    let selected_tags_rc = Rc::new(RefCell::new(Vec::<String>::new()));
 
-    // 4. Инициализируем состояние выделения и шапку
     let target_folders_rc = Rc::new(RefCell::new(target_folders));
     let icons_paths: Vec<String> = loaded_icons_rc.iter().map(|(_, _, p)| p.clone()).collect();
     let icons_paths_rc = Rc::new(icons_paths);
     let custom_icon_path_rc = Rc::new(RefCell::new(None::<PathBuf>));
+    let user_picked_color_rc = Rc::new(RefCell::new(false));
 
     update_folder_header(
         &app,
         &target_folders_rc.borrow(),
-        &tags_store.borrow().tags(),
+        &tags_store.borrow(),
+        &selected_tags_rc,
         &icons_paths_rc,
         &loaded_icons_rc,
         &initial_icon_rc,
+        &custom_icon_path_rc,
+        &user_picked_color_rc,
     );
 
-    // 5. Адаптивная авто-подгонка сетки под ширину окна (Fluid Auto-fill)
+    // 4. Адаптивная авто-подгонка сетки под ширину окна
     let resize_timer = slint::Timer::default();
     let timer_icons = loaded_icons_rc.clone();
+    let timer_store = tags_store.clone();
+    let timer_sel_tags = selected_tags_rc.clone();
     let timer_app = app.as_weak();
     let mut tracked_cols = current_cols;
+    let mut tracked_tag_width = 0.0f32;
 
-    resize_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(50), move || {
+    resize_timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(60), move || {
         if let Some(ui) = timer_app.upgrade() {
             let width = ui.get_visible_grid_width();
             if width > 120.0 {
                 recompute_icon_rows(&ui, &timer_icons, width, &mut tracked_cols);
-            }
-        }
-    });
-
-    // 6. Обработчики событий
-
-    // Интерактивное обновление живого предпросмотра при клике на иконку
-    let icon_sel_app = app.as_weak();
-    let icon_sel_list = loaded_icons_rc.clone();
-    let icon_sel_init = initial_icon_rc.clone();
-    let custom_path_for_icon = custom_icon_path_rc.clone();
-    app.on_icon_selected(move |idx| {
-        *custom_path_for_icon.borrow_mut() = None;
-        if let Some(ui) = icon_sel_app.upgrade() {
-            ui.set_custom_color_active(false);
-            if idx >= 0 && (idx as usize) < icon_sel_list.len() {
-                ui.set_preview_folder_icon(icon_sel_list[idx as usize].1.clone());
-            } else if let Some(init_img) = icon_sel_init.borrow().as_ref() {
-                ui.set_preview_folder_icon(init_img.clone());
-            }
-        }
-    });
-
-    // Обработка выбора цвета из палитры
-    let color_sel_app = app.as_weak();
-    let custom_path_for_color = custom_icon_path_rc.clone();
-    app.on_custom_color_selected(move |hex| {
-        if let Some(rgb) = parse_hex_color(hex.as_str()) {
-            if let Ok(icon_path) = explorer_tags_core::get_or_create_tinted_icon(rgb) {
-                if let Some(img) = load_ico_as_slint_image(&icon_path) {
-                    if let Some(ui) = color_sel_app.upgrade() {
-                        ui.set_preview_folder_icon(img);
-                        ui.set_custom_color_active(true);
-                        ui.set_selected_icon_index(-1);
-                    }
+                if (width - tracked_tag_width).abs() > 24.0 {
+                    tracked_tag_width = width;
+                    refresh_tag_chips_in_ui(&ui, &timer_store.borrow(), &timer_sel_tags.borrow(), width);
                 }
-                *custom_path_for_color.borrow_mut() = Some(icon_path);
             }
         }
     });
 
-    // Обработка генерации произвольного цвета по HEX
-    let gen_color_app = app.as_weak();
-    let custom_path_for_gen = custom_icon_path_rc.clone();
-    app.on_generate_color_clicked(move |hex| {
-        if let Some(rgb) = parse_hex_color(hex.as_str()) {
-            if let Ok(icon_path) = explorer_tags_core::get_or_create_tinted_icon(rgb) {
-                if let Some(img) = load_ico_as_slint_image(&icon_path) {
-                    if let Some(ui) = gen_color_app.upgrade() {
-                        ui.set_preview_folder_icon(img);
-                        ui.set_custom_color_active(true);
-                        ui.set_selected_icon_index(-1);
-                    }
+    // 5. Интерактивный предпросмотр и выбор цвета
+    {
+        let icon_sel_app = app.as_weak();
+        let icon_sel_list = loaded_icons_rc.clone();
+        let icon_sel_init = initial_icon_rc.clone();
+        let custom_path_for_icon = custom_icon_path_rc.clone();
+        let user_picked = user_picked_color_rc.clone();
+        app.on_icon_selected(move |idx| {
+            *custom_path_for_icon.borrow_mut() = None;
+            *user_picked.borrow_mut() = idx >= 0;
+            if let Some(ui) = icon_sel_app.upgrade() {
+                ui.set_custom_color_active(false);
+                if idx >= 0 && (idx as usize) < icon_sel_list.len() {
+                    ui.set_preview_folder_icon(icon_sel_list[idx as usize].1.clone());
+                } else if let Some(init_img) = icon_sel_init.borrow().as_ref() {
+                    ui.set_preview_folder_icon(init_img.clone());
                 }
-                *custom_path_for_gen.borrow_mut() = Some(icon_path);
             }
-        }
-    });
+        });
+    }
 
-    // 1. Системный диалог выбора цвета Windows (полный цветовой круг и спектр)
-    let sys_color_app = app.as_weak();
-    let custom_path_for_sys = custom_icon_path_rc.clone();
-    app.on_open_system_color_picker(move || {
-        let init_rgb = [59, 130, 246]; // #3B82F6 по умолчанию
-        if let Some(rgb) = show_windows_color_picker(init_rgb) {
-            let hex = format!("{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
-            if let Ok(icon_path) = explorer_tags_core::get_or_create_tinted_icon(rgb) {
-                if let Some(img) = load_ico_as_slint_image(&icon_path) {
-                    if let Some(ui) = sys_color_app.upgrade() {
-                        ui.set_preview_folder_icon(img);
-                        ui.set_custom_color_active(true);
-                        ui.set_custom_color_hex(hex.into());
-                        ui.set_selected_icon_index(-1);
-                    }
-                }
-                *custom_path_for_sys.borrow_mut() = Some(icon_path);
-            }
-        }
-    });
+    {
+        let color_sel_app = app.as_weak();
+        let custom_path_for_color = custom_icon_path_rc.clone();
+        let user_picked = user_picked_color_rc.clone();
+        app.on_custom_color_selected(move |hex| {
+            apply_hex_color_preview(&color_sel_app, &custom_path_for_color, &user_picked, hex.as_str(), true);
+        });
+    }
 
-    // 2. Интерактивные ползунки Оттенок и Яркость (живое обновление без нажатия кнопок)
-    let slider_app = app.as_weak();
-    let custom_path_for_slider = custom_icon_path_rc.clone();
-    app.on_hsl_slider_changed(move |hue, lightness| {
-        let rgb = hsl_to_rgb(hue, 0.85, lightness / 100.0);
-        let hex = format!("{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
-        if let Ok(icon_path) = explorer_tags_core::get_or_create_tinted_icon(rgb) {
-            if let Some(img) = load_ico_as_slint_image(&icon_path) {
-                if let Some(ui) = slider_app.upgrade() {
-                    ui.set_preview_folder_icon(img);
-                    ui.set_custom_color_active(true);
+    {
+        let gen_color_app = app.as_weak();
+        let custom_path_for_gen = custom_icon_path_rc.clone();
+        let user_picked = user_picked_color_rc.clone();
+        app.on_generate_color_clicked(move |hex| {
+            apply_hex_color_preview(&gen_color_app, &custom_path_for_gen, &user_picked, hex.as_str(), true);
+        });
+    }
+
+    {
+        let sys_color_app = app.as_weak();
+        let custom_path_for_sys = custom_icon_path_rc.clone();
+        let user_picked = user_picked_color_rc.clone();
+        app.on_open_system_color_picker(move || {
+            let init_rgb = [59, 130, 246];
+            if let Some(rgb) = show_windows_color_picker(init_rgb) {
+                let hex = format!("{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+                apply_hex_color_preview(&sys_color_app, &custom_path_for_sys, &user_picked, &hex, true);
+                if let Some(ui) = sys_color_app.upgrade() {
                     ui.set_custom_color_hex(hex.into());
-                    ui.set_selected_icon_index(-1);
                 }
             }
-            *custom_path_for_slider.borrow_mut() = Some(icon_path);
-        }
-    });
+        });
+    }
 
-    // Выбор папки через диалог, если приложение запущено без аргументов
-    let app_weak = app.as_weak();
-    let folders_clone = target_folders_rc.clone();
-    let tags_store_for_select = tags_store.clone();
-    let icons_paths_for_select = icons_paths_rc.clone();
-    let icons_for_select = loaded_icons_rc.clone();
-    let init_for_select = initial_icon_rc.clone();
-
-    app.on_select_folder_clicked(move || {
-        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-            folders_clone.borrow_mut().clear();
-            folders_clone.borrow_mut().push(folder);
-            if let Some(ui) = app_weak.upgrade() {
-                update_folder_header(
-                    &ui,
-                    &folders_clone.borrow(),
-                    &tags_store_for_select.borrow().tags(),
-                    &icons_paths_for_select,
-                    &icons_for_select,
-                    &init_for_select,
-                );
+    {
+        let slider_app = app.as_weak();
+        let custom_path_for_slider = custom_icon_path_rc.clone();
+        let user_picked = user_picked_color_rc.clone();
+        app.on_hsl_slider_changed(move |hue, lightness| {
+            let rgb = hsl_to_rgb(hue, 0.85, lightness / 100.0);
+            let hex = format!("{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+            apply_hex_color_preview(&slider_app, &custom_path_for_slider, &user_picked, &hex, true);
+            if let Some(ui) = slider_app.upgrade() {
+                ui.set_custom_color_hex(hex.into());
             }
-        }
-    });
+        });
+    }
 
-    // Применить выбранные цвет и тег
-    let app_weak = app.as_weak();
-    let folders_clone = target_folders_rc.clone();
-    let icons_paths_clone = icons_paths_rc.clone();
-    let tags_store_clone = tags_store.clone();
-    let custom_path_for_apply = custom_icon_path_rc.clone();
+    // 6. Переключение чипсов мульти-тегов (+ авто-подстановка цвета тега по умолчанию)
+    {
+        let app_weak = app.as_weak();
+        let store_rc = tags_store.clone();
+        let sel_rc = selected_tags_rc.clone();
+        let custom_path_rc = custom_icon_path_rc.clone();
+        let user_picked_rc = user_picked_color_rc.clone();
+        app.on_tag_toggled(move |tag_name| {
+            let t = tag_name.to_string();
+            let became_selected = {
+                let mut sel = sel_rc.borrow_mut();
+                if let Some(pos) = sel.iter().position(|x| x == &t) {
+                    sel.remove(pos);
+                    false
+                } else {
+                    sel.push(t.clone());
+                    true
+                }
+            };
 
-    app.on_apply_clicked(move |icon_idx, tag_idx| {
-        let folders = folders_clone.borrow();
-        if folders.is_empty() {
+            if let Some(ui) = app_weak.upgrade() {
+                let store = store_rc.borrow();
+                let sel = sel_rc.borrow();
+                let joined = sel.join("; ");
+                ui.set_preview_tag_name(joined.into());
+                ui.set_has_selected_tags(!sel.is_empty());
+                let w = ui.get_visible_grid_width().max(540.0);
+                refresh_tag_chips_in_ui(&ui, &store, &sel, w);
+
+                // Если пользователь ещё не выбрал цвет вручную, применяем цвет тега по умолчанию (для папок)
+                if !ui.get_file_only_mode()
+                    && became_selected
+                    && !*user_picked_rc.borrow()
+                    && ui.get_selected_icon_index() < 0
+                {
+                    if let Some(hex) = store.color_for(&t) {
+                        apply_hex_color_preview(&app_weak, &custom_path_rc, &user_picked_rc, hex, false);
+                        let clean_hex = hex.trim_start_matches('#').to_uppercase();
+                        ui.set_custom_color_hex(clean_hex.into());
+                    }
+                }
+            }
+        });
+    }
+
+    // Выбор папки через диалог при запуске без аргументов
+    {
+        let app_weak = app.as_weak();
+        let folders_clone = target_folders_rc.clone();
+        let store_clone = tags_store.clone();
+        let sel_clone = selected_tags_rc.clone();
+        let icons_paths_clone = icons_paths_rc.clone();
+        let icons_clone = loaded_icons_rc.clone();
+        let init_clone = initial_icon_rc.clone();
+        let custom_clone = custom_icon_path_rc.clone();
+        let picked_clone = user_picked_color_rc.clone();
+
+        app.on_select_folder_clicked(move || {
+            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                folders_clone.borrow_mut().clear();
+                folders_clone.borrow_mut().push(folder);
+                if let Some(ui) = app_weak.upgrade() {
+                    update_folder_header(
+                        &ui,
+                        &folders_clone.borrow(),
+                        &store_clone.borrow(),
+                        &sel_clone,
+                        &icons_paths_clone,
+                        &icons_clone,
+                        &init_clone,
+                        &custom_clone,
+                        &picked_clone,
+                    );
+                }
+            }
+        });
+    }
+
+    // Выбор файлов через диалог при запуске без аргументов
+    {
+        let app_weak = app.as_weak();
+        let folders_clone = target_folders_rc.clone();
+        let store_clone = tags_store.clone();
+        let sel_clone = selected_tags_rc.clone();
+        let icons_paths_clone = icons_paths_rc.clone();
+        let icons_clone = loaded_icons_rc.clone();
+        let init_clone = initial_icon_rc.clone();
+        let custom_clone = custom_icon_path_rc.clone();
+        let picked_clone = user_picked_color_rc.clone();
+
+        app.on_select_file_clicked(move || {
+            if let Some(files) = rfd::FileDialog::new().pick_files() {
+                if !files.is_empty() {
+                    folders_clone.borrow_mut().clear();
+                    folders_clone.borrow_mut().extend(files);
+                    if let Some(ui) = app_weak.upgrade() {
+                        update_folder_header(
+                            &ui,
+                            &folders_clone.borrow(),
+                            &store_clone.borrow(),
+                            &sel_clone,
+                            &icons_paths_clone,
+                            &icons_clone,
+                            &init_clone,
+                            &custom_clone,
+                            &picked_clone,
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    // Применить выбранные цвет и мульти-теги
+    {
+        let app_weak = app.as_weak();
+        let folders_clone = target_folders_rc.clone();
+        let icons_paths_clone = icons_paths_rc.clone();
+        let sel_clone = selected_tags_rc.clone();
+        let custom_path_for_apply = custom_icon_path_rc.clone();
+
+        app.on_apply_clicked(move |icon_idx| {
+            let folders = folders_clone.borrow();
+            if folders.is_empty() {
+                if let Some(ui) = app_weak.upgrade() {
+                    ui.hide().ok();
+                }
+                return;
+            }
+
+            let custom_borrow = custom_path_for_apply.borrow();
+            let icon_path_str: Option<String> = if let Some(p) = custom_borrow.as_ref() {
+                Some(p.to_string_lossy().to_string())
+            } else if icon_idx >= 0 && (icon_idx as usize) < icons_paths_clone.len() {
+                Some(icons_paths_clone[icon_idx as usize].clone())
+            } else {
+                None
+            };
+            let icon_path = icon_path_str.as_deref();
+            let tags = sel_clone.borrow().clone();
+            let tags_arg = if folders.len() > 1 && tags.is_empty() {
+                None
+            } else {
+                Some(tags.as_slice())
+            };
+
+            for f in folders.iter() {
+                let _ = apply_item_settings(f, icon_path, tags_arg);
+            }
+
             if let Some(ui) = app_weak.upgrade() {
                 ui.hide().ok();
             }
-            return;
-        }
+        });
+    }
 
-        let custom_borrow = custom_path_for_apply.borrow();
-        let icon_path_str: Option<String> = if let Some(p) = custom_borrow.as_ref() {
-            Some(p.to_string_lossy().to_string())
-        } else if icon_idx >= 0 && (icon_idx as usize) < icons_paths_clone.len() {
-            Some(icons_paths_clone[icon_idx as usize].clone())
-        } else {
-            None
-        };
-        let icon_path = icon_path_str.as_deref();
-
-        let store = tags_store_clone.borrow();
-        let tag = if tag_idx > 0 && (tag_idx as usize - 1) < store.tags().len() {
-            Some(store.tags()[tag_idx as usize - 1].as_str())
-        } else {
-            None
-        };
-
-        for f in folders.iter() {
-            apply_folder_settings(f, icon_path, tag).ok();
-        }
-
-        if let Some(ui) = app_weak.upgrade() {
-            ui.hide().ok();
-        }
-    });
-
-    // Снять только цвет (иконку)
-    let app_weak = app.as_weak();
-    let folders_clone = target_folders_rc.clone();
-    app.on_remove_color_clicked(move || {
-        let folders = folders_clone.borrow();
-        for f in folders.iter() {
-            remove_folder_color(f).ok();
-        }
-        if let Some(ui) = app_weak.upgrade() {
-            ui.hide().ok();
-        }
-    });
-
-    // Снять только тег
-    let app_weak = app.as_weak();
-    let folders_clone = target_folders_rc.clone();
-    app.on_remove_tag_clicked(move || {
-        let folders = folders_clone.borrow();
-        for f in folders.iter() {
-            remove_folder_tag(f).ok();
-        }
-        if let Some(ui) = app_weak.upgrade() {
-            ui.hide().ok();
-        }
-    });
-
-    // Полный сброс (и цвет, и тег)
-    let app_weak = app.as_weak();
-    let folders_clone = target_folders_rc.clone();
-    app.on_reset_all_clicked(move || {
-        let folders = folders_clone.borrow();
-        for f in folders.iter() {
-            reset_folder(f).ok();
-        }
-        if let Some(ui) = app_weak.upgrade() {
-            ui.hide().ok();
-        }
-    });
-
-    // Отмена
-    let app_weak = app.as_weak();
-    app.on_cancel_clicked(move || {
-        if let Some(ui) = app_weak.upgrade() {
-            ui.hide().ok();
-        }
-    });
-
-    // Добавление нового тега
-    let app_weak = app.as_weak();
-    let tags_store_clone = tags_store.clone();
-    app.on_add_tag_confirmed(move |new_tag| {
-        let mut store = tags_store_clone.borrow_mut();
-        if store.add_tag(new_tag.as_str()) {
-            if let Some(ui) = app_weak.upgrade() {
-                refresh_tags_in_ui(&ui, store.tags());
-                // Выбираем вновь созданный тег
-                ui.set_selected_tag_index(store.tags().len() as i32);
-            }
-        }
-    });
-
-    // Удаление тега
-    let app_weak = app.as_weak();
-    let tags_store_clone = tags_store.clone();
-    app.on_delete_tag_clicked(move |tag_idx| {
-        let mut store = tags_store_clone.borrow_mut();
-        if tag_idx >= 0 && (tag_idx as usize) < store.tags().len() {
-            let tag_to_remove = store.tags()[tag_idx as usize].clone();
-            if store.remove_tag(&tag_to_remove) {
-                if let Some(ui) = app_weak.upgrade() {
-                    refresh_tags_in_ui(&ui, store.tags());
-                    ui.set_selected_tag_index(0); // Сбрасываем выбор на "Без тега"
+    // Снять только цвет
+    {
+        let app_weak = app.as_weak();
+        let folders_clone = target_folders_rc.clone();
+        app.on_remove_color_clicked(move || {
+            for f in folders_clone.borrow().iter() {
+                if f.is_dir() {
+                    let _ = remove_folder_color(f);
                 }
             }
-        }
-    });
+            if let Some(ui) = app_weak.upgrade() {
+                ui.hide().ok();
+            }
+        });
+    }
+
+    // Снять только теги
+    {
+        let app_weak = app.as_weak();
+        let folders_clone = target_folders_rc.clone();
+        app.on_remove_tag_clicked(move || {
+            for f in folders_clone.borrow().iter() {
+                let _ = remove_item_tags(f);
+            }
+            if let Some(ui) = app_weak.upgrade() {
+                ui.hide().ok();
+            }
+        });
+    }
+
+    // Полный сброс
+    {
+        let app_weak = app.as_weak();
+        let folders_clone = target_folders_rc.clone();
+        app.on_reset_all_clicked(move || {
+            for f in folders_clone.borrow().iter() {
+                let _ = reset_item(f);
+            }
+            if let Some(ui) = app_weak.upgrade() {
+                ui.hide().ok();
+            }
+        });
+    }
+
+    {
+        let app_weak = app.as_weak();
+        app.on_cancel_clicked(move || {
+            if let Some(ui) = app_weak.upgrade() {
+                ui.hide().ok();
+            }
+        });
+    }
+
+    // Добавление нового тега (с опциональным цветом по умолчанию)
+    {
+        let app_weak = app.as_weak();
+        let store_rc = tags_store.clone();
+        let sel_rc = selected_tags_rc.clone();
+        let custom_path_rc = custom_icon_path_rc.clone();
+        let user_picked_rc = user_picked_color_rc.clone();
+        app.on_add_tag_confirmed(move |new_tag, color_hex| {
+            let trimmed = new_tag.trim().to_string();
+            let norm_color = normalize_color_hex(color_hex.as_str());
+            let added = store_rc.borrow_mut().add_tag_with_color(&trimmed, norm_color.clone());
+            if added {
+                {
+                    let mut sel = sel_rc.borrow_mut();
+                    if !sel.contains(&trimmed) {
+                        sel.push(trimmed.clone());
+                    }
+                }
+                if let Some(ui) = app_weak.upgrade() {
+                    let store = store_rc.borrow();
+                    let sel = sel_rc.borrow();
+                    ui.set_preview_tag_name(sel.join("; ").into());
+                    ui.set_has_selected_tags(!sel.is_empty());
+                    let w = ui.get_visible_grid_width().max(540.0);
+                    refresh_tag_chips_in_ui(&ui, &store, &sel, w);
+
+                    if !*user_picked_rc.borrow() && ui.get_selected_icon_index() < 0 {
+                        if let Some(hex) = norm_color {
+                            apply_hex_color_preview(&app_weak, &custom_path_rc, &user_picked_rc, &hex, false);
+                            ui.set_custom_color_hex(hex.trim_start_matches('#').into());
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // Удаление выбранных тегов из справочника
+    {
+        let app_weak = app.as_weak();
+        let store_rc = tags_store.clone();
+        let sel_rc = selected_tags_rc.clone();
+        app.on_delete_selected_tags_clicked(move || {
+            let to_remove: Vec<String> = sel_rc.borrow().clone();
+            if to_remove.is_empty() {
+                return;
+            }
+            {
+                let mut store = store_rc.borrow_mut();
+                for name in &to_remove {
+                    store.remove_tag(name);
+                }
+            }
+            sel_rc.borrow_mut().clear();
+            if let Some(ui) = app_weak.upgrade() {
+                ui.set_preview_tag_name("".into());
+                ui.set_has_selected_tags(false);
+                let w = ui.get_visible_grid_width().max(540.0);
+                refresh_tag_chips_in_ui(&ui, &store_rc.borrow(), &sel_rc.borrow(), w);
+            }
+        });
+    }
 
     app.run()?;
     Ok(())
+}
+
+fn apply_hex_color_preview(
+    app_weak: &slint::Weak<AppWindow>,
+    custom_path_rc: &Rc<RefCell<Option<PathBuf>>>,
+    user_picked_rc: &Rc<RefCell<bool>>,
+    hex: &str,
+    mark_user_picked: bool,
+) {
+    if let Some(rgb) = parse_hex_color(hex) {
+        if let Ok(icon_path) = get_or_create_tinted_icon(rgb) {
+            if let Some(img) = load_ico_as_slint_image(&icon_path) {
+                if let Some(ui) = app_weak.upgrade() {
+                    ui.set_preview_folder_icon(img);
+                    ui.set_custom_color_active(true);
+                    ui.set_selected_icon_index(-1);
+                }
+            }
+            *custom_path_rc.borrow_mut() = Some(icon_path);
+            if mark_user_picked {
+                *user_picked_rc.borrow_mut() = true;
+            }
+        }
+    }
 }
 
 fn recompute_icon_rows(
@@ -314,10 +471,10 @@ fn recompute_icon_rows(
     available_width: f32,
     current_cols: &mut usize,
 ) {
-    let padding_and_scrollbar = 20.0 + 16.0; // 10px padding each side + 16px scrollbar reserve
+    let padding_and_scrollbar = 20.0 + 16.0;
     let inner_width = (available_width - padding_and_scrollbar).max(120.0);
     let spacing = 8.0;
-    let target_slot = 142.0; // target item width + spacing
+    let target_slot = 142.0;
     let cols = ((inner_width + spacing) / target_slot).floor().clamp(2.0, 16.0) as usize;
     let card_w = ((inner_width - spacing * (cols - 1) as f32) / (cols as f32)).floor();
 
@@ -353,59 +510,112 @@ fn recompute_icon_rows(
     app.set_icon_rows(ModelRc::new(VecModel::from(rows)));
 }
 
+fn refresh_tag_chips_in_ui(
+    app: &AppWindow,
+    store: &TagsStore,
+    selected_tags: &[String],
+    available_width: f32,
+) {
+    let max_row_w = (available_width - 24.0).max(240.0);
+    let mut rows: Vec<TagChipRow> = Vec::new();
+    let mut cur_row: Vec<TagChipItem> = Vec::new();
+    let mut cur_w = 0.0f32;
+
+    for item in store.items() {
+        let is_selected = selected_tags.iter().any(|s| s == &item.name);
+        let parsed_color = item.color_hex.as_deref().and_then(parse_hex_color);
+        let est_w = (item.name.chars().count() as f32 * 7.6) + 34.0 + if parsed_color.is_some() { 10.0 } else { 0.0 };
+
+        if !cur_row.is_empty() && cur_w + est_w + 6.0 > max_row_w {
+            rows.push(TagChipRow {
+                items: ModelRc::new(VecModel::from(std::mem::take(&mut cur_row))),
+            });
+            cur_w = 0.0;
+        }
+
+        cur_w += est_w + 6.0;
+        cur_row.push(TagChipItem {
+            name: item.name.as_str().into(),
+            has_color: parsed_color.is_some(),
+            chip_color: parsed_color
+                .map(|[r, g, b]| slint::Color::from_rgb_u8(r, g, b))
+                .unwrap_or_else(|| slint::Color::from_rgb_u8(0, 120, 212)),
+            selected: is_selected,
+        });
+    }
+
+    if !cur_row.is_empty() {
+        rows.push(TagChipRow {
+            items: ModelRc::new(VecModel::from(cur_row)),
+        });
+    }
+
+    app.set_tag_rows(ModelRc::new(VecModel::from(rows)));
+}
+
+#[allow(clippy::too_many_arguments)]
 fn update_folder_header(
     app: &AppWindow,
     folders: &[PathBuf],
-    tags: &[String],
+    store: &TagsStore,
+    selected_tags_rc: &Rc<RefCell<Vec<String>>>,
     icons_paths: &[String],
     loaded_icons: &[(String, slint::Image, String)],
     initial_icon: &Rc<RefCell<Option<slint::Image>>>,
+    custom_icon_path_rc: &Rc<RefCell<Option<PathBuf>>>,
+    user_picked_color_rc: &Rc<RefCell<bool>>,
 ) {
-    // Базовая иконка по умолчанию (первая иконка или стандартная)
     let fallback_icon = loaded_icons.first().map(|(_, img, _)| img.clone()).unwrap_or_default();
+    *custom_icon_path_rc.borrow_mut() = None;
+    *user_picked_color_rc.borrow_mut() = false;
 
     if folders.is_empty() {
         app.set_has_selection(false);
-        app.set_folder_name("Папка не выбрана".into());
+        app.set_file_only_mode(false);
+        app.set_folder_name("Объект не выбран".into());
         app.set_folder_count(0);
         app.set_current_tag("".into());
-        app.set_selected_tag_index(0);
+        app.set_preview_tag_name("".into());
+        app.set_has_selected_tags(false);
+        selected_tags_rc.borrow_mut().clear();
         app.set_selected_icon_index(-1);
         app.set_preview_folder_icon(fallback_icon.clone());
         *initial_icon.borrow_mut() = Some(fallback_icon);
     } else {
+        let has_dirs = folders.iter().any(|p| p.is_dir());
         app.set_has_selection(true);
+        app.set_file_only_mode(!has_dirs);
         app.set_folder_count(folders.len() as i32);
 
         if folders.len() == 1 {
             let name = folders[0]
                 .file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or("Папка");
+                .unwrap_or("Объект");
             app.set_folder_name(name.into());
 
-            let state = get_folder_state(&folders[0]);
-            let current_tag = state.tag.clone().unwrap_or_default();
-            app.set_current_tag(current_tag.clone().into());
-
-            // Автоматически выбираем текущий тег в выпадающем списке
-            if !current_tag.is_empty() {
-                if let Some(pos) = tags.iter().position(|t| t == &current_tag) {
-                    app.set_selected_tag_index((pos + 1) as i32);
-                } else {
-                    app.set_selected_tag_index(0);
-                }
+            let state = get_item_state(&folders[0]);
+            let current_tags = if !state.tags.is_empty() {
+                state.tags.clone()
+            } else if let Some(single) = &state.tag {
+                parse_tag_list(single)
             } else {
-                app.set_selected_tag_index(0);
-            }
+                Vec::new()
+            };
 
-            // Автоматически подсвечиваем текущую иконку в сетке и настраиваем живой предпросмотр
+            let joined = current_tags.join("; ");
+            *selected_tags_rc.borrow_mut() = current_tags.clone();
+            app.set_current_tag(joined.clone().into());
+            app.set_preview_tag_name(joined.into());
+            app.set_has_selected_tags(!current_tags.is_empty());
+
             let mut resolved_icon = fallback_icon.clone();
             let mut matched_idx: i32 = -1;
 
             if let Some(icon_p) = state.icon_path {
                 let norm = icon_p.trim_matches('"');
-                let norm_filename = Path::new(norm)
+                let norm_path = PathBuf::from(norm);
+                let norm_filename = norm_path
                     .file_name()
                     .and_then(|f| f.to_str())
                     .unwrap_or("");
@@ -421,6 +631,13 @@ fn update_folder_header(
                 }) {
                     matched_idx = pos as i32;
                     resolved_icon = loaded_icons[pos].1.clone();
+                    *user_picked_color_rc.borrow_mut() = true;
+                } else if norm_path.is_file() {
+                    if let Some(img) = load_ico_as_slint_image(&norm_path) {
+                        resolved_icon = img;
+                        *custom_icon_path_rc.borrow_mut() = Some(norm_path);
+                        *user_picked_color_rc.borrow_mut() = true;
+                    }
                 }
             }
 
@@ -430,21 +647,17 @@ fn update_folder_header(
         } else {
             app.set_folder_name(format!("Выделено папок: {}", folders.len()).into());
             app.set_current_tag("".into());
-            app.set_selected_tag_index(0);
+            app.set_preview_tag_name("".into());
+            app.set_has_selected_tags(false);
+            selected_tags_rc.borrow_mut().clear();
             app.set_selected_icon_index(-1);
             app.set_preview_folder_icon(fallback_icon.clone());
             *initial_icon.borrow_mut() = Some(fallback_icon);
         }
     }
-}
 
-fn refresh_tags_in_ui(app: &AppWindow, tags: &[String]) {
-    let mut ui_tags = vec!["--- Без тега ---".to_string()];
-    ui_tags.extend_from_slice(tags);
-
-    let slint_strings: Vec<slint::SharedString> =
-        ui_tags.into_iter().map(slint::SharedString::from).collect();
-    app.set_tags(ModelRc::new(VecModel::from(slint_strings)));
+    let w = app.get_visible_grid_width().max(540.0);
+    refresh_tag_chips_in_ui(app, store, &selected_tags_rc.borrow(), w);
 }
 
 fn find_icons_directory() -> PathBuf {
@@ -512,12 +725,10 @@ fn load_all_icons(icons_dir: &Path) -> Vec<(String, slint::Image, String)> {
 }
 
 fn load_ico_as_slint_image(ico_path: &Path) -> Option<slint::Image> {
-    // 1. Попытка стандартного загрузчика Slint
     if let Ok(img) = slint::Image::load_from_path(ico_path) {
         return Some(img);
     }
 
-    // 2. Декодирование через image crate
     let dyn_img = image::open(ico_path).ok()?;
     let rgba = dyn_img.into_rgba8();
     let (width, height) = rgba.dimensions();
@@ -540,6 +751,15 @@ fn parse_hex_color(hex: &str) -> Option<[u8; 3]> {
     let g = u8::from_str_radix(&clean[2..4], 16).ok()?;
     let b = u8::from_str_radix(&clean[4..6], 16).ok()?;
     Some([r, g, b])
+}
+
+fn normalize_color_hex(raw: &str) -> Option<String> {
+    let clean = raw.trim().trim_start_matches('#');
+    if clean.len() == 6 && clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(format!("#{}", clean.to_uppercase()))
+    } else {
+        None
+    }
 }
 
 #[repr(C)]
@@ -569,7 +789,7 @@ fn show_windows_color_picker(initial_rgb: [u8; 3]) -> Option<[u8; 3]> {
         h_instance: windows::Win32::Foundation::HWND::default(),
         rgb_result: init_color,
         lp_cust_colors: cust_colors.as_mut_ptr(),
-        flags: 0x01 | 0x02, // CC_RGBINIT | CC_FULLOPEN
+        flags: 0x01 | 0x02,
         l_cust_data: 0,
         lpfn_hook: None,
         lp_template_name: std::ptr::null(),

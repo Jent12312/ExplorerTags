@@ -139,10 +139,9 @@ pub fn get_explorer_selected_path() -> Option<PathBuf> {
             }
         }
 
-        // 2. Ищем среди открытых окон и вкладок Проводника
+        // 2. Ищем среди открытых окон и вкладок Проводника (строго активное дерево окон)
         let count = shell_windows.Count().ok().unwrap_or(0);
         log_debug(&format!("shell_windows.Count() = {}", count));
-        let mut fallback_path: Option<PathBuf> = None;
 
         for i in 0..count {
             let variant_index = VARIANT::from(i);
@@ -160,21 +159,14 @@ pub fn get_explorer_selected_path() -> Option<PathBuf> {
             let browser_hwnd = HWND(browser_hwnd_ptr.0 as *mut _);
 
             let is_match = browser_hwnd == foreground || is_same_window_tree(browser_hwnd, foreground);
+            if !is_match {
+                continue;
+            }
 
             if let Some(p) = extract_path_from_browser(&dispatch) {
-                log_debug(&format!("Window {} (is_match={}) selected: {:?}", i, is_match, p));
-                if is_match {
-                    return Some(p);
-                }
-                if fallback_path.is_none() {
-                    fallback_path = Some(p);
-                }
+                log_debug(&format!("Window {} matched selected: {:?}", i, p));
+                return Some(p);
             }
-        }
-
-        if fallback_path.is_some() {
-            log_debug(&format!("Returning fallback_path: {:?}", fallback_path));
-            return fallback_path;
         }
     }
 

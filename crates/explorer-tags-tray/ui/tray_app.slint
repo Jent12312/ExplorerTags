@@ -4,30 +4,59 @@ export struct FolderEntry {
     path: string,
     tag: string,
     updated_at: string,
+    size_text: string,
 }
 
-// Универсальная кнопка Fluent
+export struct TagEntryItem {
+    name: string,
+    color_hex: string,
+}
+
+export struct ZipEntryItem {
+    name: string,
+    size: string,
+    is_dir: bool,
+}
+
+export struct HighlightSpan {
+    text: string,
+    color: color,
+}
+
+export struct HighlightLine {
+    line_number: int,
+    spans: [HighlightSpan],
+}
+
 component FluentButton inherits Rectangle {
     in property <string> text: "Кнопка";
     in property <bool> primary: false;
     in property <bool> destructive: false;
+    in property <bool> selected: false;
     in property <bool> enabled: true;
+    in property <bool> dark-mode: true;
+    in property <color> accent: #0078d4;
     callback clicked();
 
-    border-radius: 5px;
+    border-radius: 6px;
     height: 30px;
-    min-width: 72px;
+    min-width: 64px;
     border-width: 1px;
 
-    background: !enabled ? #202022 :
-                primary ? (touch.pressed ? #005a9e : (touch.has-hover ? #106ebe : #0078d4)) :
-                destructive ? (touch.pressed ? #4a1c1c : (touch.has-hover ? #361717 : transparent)) :
-                (touch.pressed ? #323236 : (touch.has-hover ? #2e2e33 : #252528));
+    background: !enabled ? (dark-mode ? #202022 : #f4f4f5) :
+                primary ? (touch.pressed ? accent.darker(0.25) : (touch.has-hover ? accent.brighter(0.15) : accent)) :
+                selected ? (dark-mode ? #2b2b31 : #e4e4e7) :
+                destructive ? (touch.pressed ? (dark-mode ? #4a1c1c : #fecaca) : (touch.has-hover ? (dark-mode ? #361717 : #fee2e2) : transparent)) :
+                (touch.pressed ? (dark-mode ? #323236 : #e4e4e7) : (touch.has-hover ? (dark-mode ? #2e2e33 : #f4f4f5) : (dark-mode ? #252528 : #ffffff)));
 
-    border-color: !enabled ? #2a2a2d :
-                  primary ? (touch.pressed ? #004c87 : (touch.has-hover ? #006cc1 : #0078d4)) :
-                  destructive ? (touch.pressed ? #6b2424 : (touch.has-hover ? #541d1d : #401818)) :
-                  (touch.pressed ? #3e3e44 : (touch.has-hover ? #3c3c42 : #323236));
+    border-color: !enabled ? (dark-mode ? #2a2a2d : #e4e4e7) :
+                  primary ? accent :
+                  selected ? accent :
+                  destructive ? (dark-mode ? #522020 : #fca5a5) :
+                  (touch.has-hover ? (dark-mode ? #42424a : #a1a1aa) : (dark-mode ? #323236 : #d4d4d8));
+
+    animate background { duration: 140ms; }
+    animate border-color { duration: 140ms; }
 
     touch := TouchArea {
         enabled: root.enabled;
@@ -42,21 +71,23 @@ component FluentButton inherits Rectangle {
         Text {
             text: root.text;
             font-size: 12px;
-            font-weight: root.primary ? 600 : 400;
-            color: !root.enabled ? #555558 :
+            font-weight: root.primary || root.selected ? 600 : 400;
+            color: !root.enabled ? #71717a :
                    root.primary ? #ffffff :
-                   root.destructive ? #f87171 :
-                   (touch.has-hover ? #ffffff : #d4d4d8);
+                   root.destructive ? (dark-mode ? #f87171 : #b91c1c) :
+                   root.selected ? (dark-mode ? #ffffff : #18181b) :
+                   (dark-mode ? (touch.has-hover ? #ffffff : #d4d4d8) : (touch.has-hover ? #09090b : #27272a));
             horizontal-alignment: center;
             vertical-alignment: center;
         }
     }
 }
 
-// Переключатель (Toggle Switch)
 component ToggleSwitch inherits HorizontalLayout {
     in property <string> text: "Опция";
     in-out property <bool> checked: false;
+    in property <bool> dark-mode: true;
+    in property <color> accent: #0078d4;
     callback toggled(bool);
 
     spacing: 12px;
@@ -66,9 +97,9 @@ component ToggleSwitch inherits HorizontalLayout {
         width: 40px;
         height: 20px;
         border-radius: 10px;
-        background: root.checked ? #0078d4 : #323236;
+        background: root.checked ? root.accent : (root.dark-mode ? #323236 : #d4d4d8);
         border-width: 1px;
-        border-color: root.checked ? #0078d4 : #45454a;
+        border-color: root.checked ? root.accent : (root.dark-mode ? #45454a : #a1a1aa);
 
         thumb := Rectangle {
             x: root.checked ? 22px : 2px;
@@ -91,8 +122,142 @@ component ToggleSwitch inherits HorizontalLayout {
     Text {
         text: root.text;
         font-size: 13px;
-        color: #e4e4e7;
+        color: root.dark-mode ? #e4e4e7 : #18181b;
         vertical-alignment: center;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+component OpacitySlider inherits VerticalLayout {
+    in property <string> label: "Прозрачность";
+    in-out property <int> value: 92;
+    in property <int> minimum: 30;
+    in property <int> maximum: 100;
+    in property <bool> dark-mode: true;
+    in property <color> accent: #0078d4;
+    callback value-edited(int);
+
+    spacing: 6px;
+
+    HorizontalLayout {
+        alignment: space-between;
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            color: root.dark-mode ? #d4d4d8 : #3f3f46;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+
+            Rectangle {
+                width: 24px;
+                height: 22px;
+                border-radius: 4px;
+                background: touch-dec.has-hover ? (root.dark-mode ? #2e2e33 : #e4e4e7) : transparent;
+                border-width: 1px;
+                border-color: root.dark-mode ? #34343a : #d4d4d8;
+
+                touch-dec := TouchArea {
+                    clicked => {
+                        root.value = max(root.minimum, root.value - 5);
+                        root.value-edited(root.value);
+                    }
+                }
+
+                Text {
+                    text: "-";
+                    font-size: 13px;
+                    color: root.dark-mode ? #e4e4e7 : #18181b;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: root.value + "%";
+                font-size: 12px;
+                font-weight: 600;
+                width: 38px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: root.dark-mode ? #ffffff : #09090b;
+            }
+
+            Rectangle {
+                width: 24px;
+                height: 22px;
+                border-radius: 4px;
+                background: touch-inc.has-hover ? (root.dark-mode ? #2e2e33 : #e4e4e7) : transparent;
+                border-width: 1px;
+                border-color: root.dark-mode ? #34343a : #d4d4d8;
+
+                touch-inc := TouchArea {
+                    clicked => {
+                        root.value = min(root.maximum, root.value + 5);
+                        root.value-edited(root.value);
+                    }
+                }
+
+                Text {
+                    text: "+";
+                    font-size: 13px;
+                    color: root.dark-mode ? #e4e4e7 : #18181b;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    track := Rectangle {
+        height: 20px;
+        background: transparent;
+
+        rail := Rectangle {
+            y: (parent.height - 6px) / 2;
+            width: parent.width;
+            height: 6px;
+            border-radius: 3px;
+            background: root.dark-mode ? #2e2e34 : #e4e4e7;
+        }
+
+        fill := Rectangle {
+            x: 0px;
+            y: (parent.height - 6px) / 2;
+            width: parent.width * ((clamp(root.value, root.minimum, root.maximum) - root.minimum) / max(1, root.maximum - root.minimum));
+            height: 6px;
+            border-radius: 3px;
+            background: root.accent;
+        }
+
+        knob := Rectangle {
+            x: clamp(fill.width - 7px, 0px, max(0px, parent.width - 14px));
+            y: (parent.height - 14px) / 2;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: #ffffff;
+            border-width: 2px;
+            border-color: root.accent;
+        }
+
+        slider-touch := TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down || (self.pressed && event.kind == PointerEventKind.move)) {
+                    root.value = clamp(
+                        round(root.minimum + (clamp(self.mouse-x / 1px, 0, max(1, track.width / 1px)) / max(1, track.width / 1px)) * (root.maximum - root.minimum)),
+                        root.minimum,
+                        root.maximum
+                    );
+                    root.value-edited(root.value);
+                }
+            }
+        }
     }
 }
 
@@ -101,47 +266,90 @@ component ToggleSwitch inherits HorizontalLayout {
 // -------------------------------------------------------------
 export component SettingsWindow inherits Window {
     title: "Параметры ExplorerTags";
-    preferred-width: 720px;
-    preferred-height: 520px;
-    min-width: 600px;
-    min-height: 420px;
-    background: #1c1c1e;
+    preferred-width: 780px;
+    preferred-height: 580px;
+    min-width: 640px;
+    min-height: 460px;
     default-font-family: "Segoe UI Variable, Segoe UI, sans-serif";
 
-    in-out property <int> active-tab: 0; // 0: Реестр папок, 1: Теги, 2: Параметры, 3: Палитра
+    in-out property <bool> dark-mode: true;
+    in-out property <color> accent-color: #0078d4;
+    in-out property <int> theme-mode: 0; // 0: Системная, 1: Тёмная, 2: Светлая
+
+    background: dark-mode ? #18181b : #f8fafc;
+
+    property <color> bg-panel: dark-mode ? #202024 : #ffffff;
+    property <color> bg-card: dark-mode ? #26262b : #f4f4f5;
+    property <color> border-subtle: dark-mode ? #2d2d34 : #e4e4e7;
+    property <color> border-card: dark-mode ? #34343c : #d4d4d8;
+    property <color> text-primary: dark-mode ? #f4f4f5 : #09090b;
+    property <color> text-secondary: dark-mode ? #d4d4d8 : #3f3f46;
+    property <color> text-muted: dark-mode ? #8e8e98 : #71717a;
+
+    in-out property <int> active-tab: 0; // 0: Папки, 1: Теги, 2: Вид Проводника, 3: Настройки, 4: Генератор
     in property <[FolderEntry]> folders-list: [];
     in property <[string]> tags-list: [];
+    in property <[TagEntryItem]> tag-entries: [];
+    in-out property <string> folder-search-query: "";
+    in-out property <string> folder-tag-filter: "";
+
     in-out property <bool> autostart-enabled: false;
     in-out property <bool> quicklook-enabled: true;
     in-out property <string> new-tag-input: "";
+    in-out property <string> new-tag-color-hex: "";
     in-out property <string> test-color-hex: "3B82F6";
     in property <image> test-icon-preview;
+
+    // Вид Проводника и размер папок
+    in-out property <bool> fx-enabled: false;
+    in-out property <int> fx-active-opacity: 92;
+    in-out property <int> fx-inactive-opacity: 84;
+    in-out property <int> fx-border-mode: 0;
+    in-out property <int> fx-backdrop-mode: 0;
+    in-out property <bool> fx-always-on-top: false;
+    in-out property <bool> fx-hide-focus-border: false;
+    in-out property <bool> fx-translucent-menus: false;
+    in-out property <bool> fx-translucent-views: true;
+    in-out property <bool> fx-zebra-stripes: false;
+    in-out property <bool> fx-folder-size-enabled: true;
+    in-out property <int> fx-io-load: 0;
+    in-out property <bool> fx-include-network: false;
+    in-out property <bool> fx-mix-sort: false;
+    in-out property <string> everything-status-text: "Проверка Everything...";
+    in-out property <string> native-hooks-status-text: "Подготовка встроенных перехватов...";
 
     callback tab-changed(int);
     callback open-folder-clicked(string);
     callback untag-folder-clicked(string);
-    callback add-tag-clicked(string);
+    callback refresh-folders-clicked();
+    callback folder-filter-changed(string, string);
+    callback add-tag-clicked(string, string);
     callback delete-tag-clicked(string);
     callback autostart-toggled(bool);
     callback quicklook-toggled(bool);
     callback clear-icon-cache-clicked();
     callback generate-test-color(string);
+    callback theme-mode-changed(int);
+    callback fx-config-changed();
+    callback clear-size-cache-clicked();
+    callback attach-explorer-hooks-clicked();
+    callback reset-fx-defaults-clicked();
 
     VerticalLayout {
         padding: 16px;
-        spacing: 14px;
+        spacing: 12px;
 
         // Навигационные вкладки
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 6px;
             alignment: start;
 
-            for tab[i] in ["📁 Помеченные папки", "🏷️ Теги проекта", "⚙️ Настройки", "🎨 Генератор цветов"] : Rectangle {
+            for tab[i] in ["Папки", "Теги", "Вид Проводника", "Настройки", "Палитра"] : Rectangle {
                 height: 32px;
                 border-radius: 6px;
-                background: active-tab == i ? #28282c : (touch-tab.has-hover ? #222225 : transparent);
+                background: active-tab == i ? (dark-mode ? #2b2b31 : #ffffff) : (touch-tab.has-hover ? (dark-mode ? #232328 : #e4e4e7) : transparent);
                 border-width: 1px;
-                border-color: active-tab == i ? #3e3e44 : transparent;
+                border-color: active-tab == i ? border-card : transparent;
 
                 touch-tab := TouchArea {
                     clicked => {
@@ -159,46 +367,131 @@ export component SettingsWindow inherits Window {
                         text: tab;
                         font-size: 13px;
                         font-weight: active-tab == i ? 600 : 400;
-                        color: active-tab == i ? #ffffff : #a1a1aa;
+                        color: active-tab == i ? text-primary : text-muted;
                         vertical-alignment: center;
                     }
                 }
             }
         }
 
-        // Разделитель
         Rectangle {
             height: 1px;
-            background: #27272a;
+            background: border-subtle;
         }
 
-        // Вкладка 0: Реестр папок
+        // Вкладка 0: Помеченные папки (поиск, фильтр по тегам, размеры)
         if active-tab == 0 : VerticalLayout {
-            spacing: 8px;
+            spacing: 10px;
             vertical-stretch: 1;
 
             HorizontalLayout {
+                spacing: 8px;
                 alignment: space-between;
 
-                Text {
-                    text: "Все папки с назначенными тегами:";
-                    font-size: 13px;
-                    font-weight: 500;
-                    color: #d4d4d8;
+                LineEdit {
+                    placeholder-text: "Поиск по пути или тегу...";
+                    text <=> folder-search-query;
+                    horizontal-stretch: 1;
+                    height: 32px;
+                    edited(txt) => {
+                        folder-filter-changed(txt, folder-tag-filter);
+                    }
+                }
+
+                FluentButton {
+                    text: "Обновить размеры";
+                    dark-mode: dark-mode;
+                    accent: accent-color;
+                    clicked => { refresh-folders-clicked(); }
+                }
+            }
+
+            // Фильтр-чипсы по тегам (воздушный контурный стиль)
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: space-between;
+
+                ScrollView {
+                    height: 30px;
+                    horizontal-stretch: 1;
+                    content-height: 28px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+
+                        Rectangle {
+                            height: 26px;
+                            border-radius: 5px;
+                            background: transparent;
+                            border-width: 1px;
+                            border-color: folder-tag-filter == "" ? accent-color : border-card;
+
+                            touch-all := TouchArea {
+                                clicked => {
+                                    folder-tag-filter = "";
+                                    folder-filter-changed(folder-search-query, "");
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 9px;
+                                padding-right: 9px;
+                                alignment: center;
+
+                                Text {
+                                    text: "Все";
+                                    font-size: 12px;
+                                    color: folder-tag-filter == "" ? accent-color : text-secondary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        for t in tags-list : Rectangle {
+                            height: 26px;
+                            border-radius: 5px;
+                            background: transparent;
+                            border-width: 1px;
+                            border-color: folder-tag-filter == t ? accent-color : border-card;
+
+                            TouchArea {
+                                clicked => {
+                                    folder-tag-filter = t;
+                                    folder-filter-changed(folder-search-query, t);
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 9px;
+                                padding-right: 9px;
+                                alignment: center;
+
+                                Text {
+                                    text: t;
+                                    font-size: 12px;
+                                    color: folder-tag-filter == t ? accent-color : text-secondary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Text {
-                    text: "Всего: " + folders-list.length;
+                    text: "Показано: " + folders-list.length;
                     font-size: 12px;
-                    color: #71717a;
+                    color: text-muted;
+                    vertical-alignment: center;
                 }
             }
 
             Rectangle {
-                background: #202023;
+                background: bg-panel;
                 border-radius: 8px;
                 border-width: 1px;
-                border-color: #2e2e33;
+                border-color: border-subtle;
+                vertical-stretch: 1;
                 clip: true;
 
                 ScrollView {
@@ -207,20 +500,21 @@ export component SettingsWindow inherits Window {
                         spacing: 6px;
 
                         if folders-list.length == 0 : Text {
-                            text: "Нет помеченных папок. Нажмите правой кнопкой на любую папку в Проводнике -> «Настроить папку...»";
+                            text: "Папки не найдены. Нажмите правой кнопкой на любую папку в Проводнике -> «Настроить папку...»";
                             font-size: 13px;
-                            color: #71717a;
+                            color: text-muted;
                             horizontal-alignment: center;
                             vertical-alignment: center;
+                            wrap: word-wrap;
                             height: 180px;
                         }
 
                         for f in folders-list : Rectangle {
-                            height: 48px;
+                            height: 54px;
                             border-radius: 6px;
-                            background: #26262a;
+                            background: bg-card;
                             border-width: 1px;
-                            border-color: #323238;
+                            border-color: border-card;
 
                             HorizontalLayout {
                                 padding-left: 12px;
@@ -230,14 +524,15 @@ export component SettingsWindow inherits Window {
 
                                 VerticalLayout {
                                     alignment: center;
-                                    spacing: 2px;
+                                    spacing: 4px;
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
 
                                     Text {
                                         text: f.path;
                                         font-size: 13px;
                                         font-weight: 500;
-                                        color: #f4f4f5;
+                                        color: text-primary;
                                         overflow: elide;
                                     }
 
@@ -249,7 +544,7 @@ export component SettingsWindow inherits Window {
                                             border-radius: 4px;
                                             background: transparent;
                                             border-width: 1px;
-                                            border-color: #0078d488;
+                                            border-color: accent-color;
 
                                             HorizontalLayout {
                                                 padding-left: 6px;
@@ -260,15 +555,35 @@ export component SettingsWindow inherits Window {
                                                 Text {
                                                     text: f.tag != "" ? f.tag : "Без тега";
                                                     font-size: 11px;
-                                                    color: #60a5fa;
+                                                    color: accent-color;
                                                 }
                                             }
                                         }
 
-                                        Text {
+                                        if f.size_text != "" : Rectangle {
+                                            border-radius: 4px;
+                                            background: transparent;
+                                            border-width: 1px;
+                                            border-color: border-card;
+
+                                            HorizontalLayout {
+                                                padding-left: 6px;
+                                                padding-right: 6px;
+                                                padding-top: 1px;
+                                                padding-bottom: 1px;
+
+                                                Text {
+                                                    text: f.size_text;
+                                                    font-size: 11px;
+                                                    color: text-secondary;
+                                                }
+                                            }
+                                        }
+
+                                        if f.updated_at != "" : Text {
                                             text: f.updated_at;
                                             font-size: 11px;
-                                            color: #71717a;
+                                            color: text-muted;
                                             vertical-alignment: center;
                                         }
                                     }
@@ -280,12 +595,15 @@ export component SettingsWindow inherits Window {
 
                                     FluentButton {
                                         text: "Открыть";
+                                        dark-mode: dark-mode;
+                                        accent: accent-color;
                                         clicked => { open-folder-clicked(f.path); }
                                     }
 
                                     FluentButton {
                                         text: "Снять";
                                         destructive: true;
+                                        dark-mode: dark-mode;
                                         clicked => { untag-folder-clicked(f.path); }
                                     }
                                 }
@@ -302,33 +620,44 @@ export component SettingsWindow inherits Window {
             vertical-stretch: 1;
 
             HorizontalLayout {
-                spacing: 10px;
+                spacing: 8px;
                 alignment: start;
 
                 LineEdit {
                     placeholder-text: "Название нового тега...";
                     text <=> new-tag-input;
-                    width: 260px;
+                    width: 240px;
+                    height: 32px;
+                }
+
+                LineEdit {
+                    placeholder-text: "HEX цвета (#3B82F6, опционально)";
+                    text <=> new-tag-color-hex;
+                    width: 220px;
                     height: 32px;
                 }
 
                 FluentButton {
                     text: "Добавить тег";
                     primary: true;
+                    dark-mode: dark-mode;
+                    accent: accent-color;
                     clicked => {
                         if new-tag-input != "" {
-                            add-tag-clicked(new-tag-input);
+                            add-tag-clicked(new-tag-input, new-tag-color-hex);
                             new-tag-input = "";
+                            new-tag-color-hex = "";
                         }
                     }
                 }
             }
 
             Rectangle {
-                background: #202023;
+                background: bg-panel;
                 border-radius: 8px;
                 border-width: 1px;
-                border-color: #2e2e33;
+                border-color: border-subtle;
+                vertical-stretch: 1;
                 clip: true;
 
                 ScrollView {
@@ -336,30 +665,58 @@ export component SettingsWindow inherits Window {
                         padding: 10px;
                         spacing: 6px;
 
-                        for tag in tags-list : Rectangle {
-                            height: 40px;
+                        for item in tag-entries : Rectangle {
+                            height: 42px;
                             border-radius: 6px;
-                            background: #26262a;
+                            background: bg-card;
                             border-width: 1px;
-                            border-color: #323238;
+                            border-color: border-card;
 
                             HorizontalLayout {
                                 padding-left: 12px;
                                 padding-right: 12px;
                                 alignment: space-between;
 
-                                Text {
-                                    text: tag;
-                                    font-size: 13px;
-                                    font-weight: 500;
-                                    color: #f4f4f5;
-                                    vertical-alignment: center;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+
+                                    Text {
+                                        text: item.name;
+                                        font-size: 13px;
+                                        font-weight: 500;
+                                        color: text-primary;
+                                        vertical-alignment: center;
+                                    }
+
+                                    if item.color_hex != "" : Rectangle {
+                                        height: 20px;
+                                        y: (parent.height - 20px) / 2;
+                                        border-radius: 4px;
+                                        background: transparent;
+                                        border-width: 1px;
+                                        border-color: border-card;
+
+                                        HorizontalLayout {
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            alignment: center;
+
+                                            Text {
+                                                text: item.color_hex;
+                                                font-size: 11px;
+                                                color: text-muted;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
                                 }
 
                                 FluentButton {
                                     text: "Удалить";
                                     destructive: true;
-                                    clicked => { delete-tag-clicked(tag); }
+                                    dark-mode: dark-mode;
+                                    clicked => { delete-tag-clicked(item.name); }
                                 }
                             }
                         }
@@ -368,8 +725,358 @@ export component SettingsWindow inherits Window {
             }
         }
 
-        // Вкладка 2: Настройки системы
-        if active-tab == 2 : VerticalLayout {
+        // Вкладка 2: Вид Проводника и размер папок
+        if active-tab == 2 : ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                padding-right: 6px;
+                spacing: 12px;
+
+                // Секция 1: Окна Проводника
+                Rectangle {
+                    background: bg-panel;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: border-subtle;
+
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: "Прозрачность и рамки окон Проводника";
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: text-primary;
+                                vertical-alignment: center;
+                            }
+
+                            FluentButton {
+                                text: "Сбросить стили";
+                                dark-mode: dark-mode;
+                                accent: accent-color;
+                                clicked => { reset-fx-defaults-clicked(); }
+                            }
+                        }
+
+                        ToggleSwitch {
+                            text: "Включить управление прозрачностью и рамками (Ctrl+Alt+B / Ctrl+Alt+T)";
+                            checked <=> fx-enabled;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            toggled(val) => { fx-config-changed(); }
+                        }
+
+                        ToggleSwitch {
+                            text: "Закрепить активные окна Проводника поверх всех окон (Always on Top)";
+                            checked <=> fx-always-on-top;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            toggled(val) => { fx-config-changed(); }
+                        }
+
+                        OpacitySlider {
+                            label: "Прозрачность активного окна Проводника:";
+                            value <=> fx-active-opacity;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            value-edited(v) => { fx-config-changed(); }
+                        }
+
+                        OpacitySlider {
+                            label: "Прозрачность неактивного окна Проводника:";
+                            value <=> fx-inactive-opacity;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            value-edited(v) => { fx-config-changed(); }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: "Режим рамки окна:";
+                                font-size: 12px;
+                                color: text-secondary;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                FluentButton {
+                                    text: "Стандартный";
+                                    selected: fx-border-mode == 0;
+                                    dark-mode: dark-mode;
+                                    accent: accent-color;
+                                    clicked => {
+                                        fx-border-mode = 0;
+                                        fx-config-changed();
+                                    }
+                                }
+
+                                FluentButton {
+                                    text: "Без внешней рамки";
+                                    selected: fx-border-mode == 1;
+                                    dark-mode: dark-mode;
+                                    accent: accent-color;
+                                    clicked => {
+                                        fx-border-mode = 1;
+                                        fx-config-changed();
+                                    }
+                                }
+
+                                FluentButton {
+                                    text: "Полный Borderless (Alt + ЛКМ)";
+                                    selected: fx-border-mode == 2;
+                                    dark-mode: dark-mode;
+                                    accent: accent-color;
+                                    clicked => {
+                                        fx-border-mode = 2;
+                                        fx-config-changed();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Секция 2: Эффекты стекла Windows 10 и Companion Mod
+                Rectangle {
+                    background: bg-panel;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: border-subtle;
+
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+
+                        Text {
+                            text: "Эффект стекла (Acrylic / Blur) и чистый список файлов";
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: text-primary;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            FluentButton {
+                                text: "Выключено";
+                                selected: fx-backdrop-mode == 0;
+                                dark-mode: dark-mode;
+                                accent: accent-color;
+                                clicked => {
+                                    fx-backdrop-mode = 0;
+                                    fx-config-changed();
+                                }
+                            }
+
+                            FluentButton {
+                                text: "Blur Behind";
+                                selected: fx-backdrop-mode == 1;
+                                dark-mode: dark-mode;
+                                accent: accent-color;
+                                clicked => {
+                                    fx-backdrop-mode = 1;
+                                    fx-config-changed();
+                                }
+                            }
+
+                            FluentButton {
+                                text: "Acrylic (Win10)";
+                                selected: fx-backdrop-mode == 2;
+                                dark-mode: dark-mode;
+                                accent: accent-color;
+                                clicked => {
+                                    fx-backdrop-mode = 2;
+                                    fx-config-changed();
+                                }
+                            }
+                        }
+
+                        ToggleSwitch {
+                            text: "Прозрачные панели и тулбары при эффекте стекла";
+                            checked <=> fx-translucent-views;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            toggled(val) => { fx-config-changed(); }
+                        }
+
+                        ToggleSwitch {
+                            text: "Полупрозрачные контекстные меню Проводника (Acrylic / Blur)";
+                            checked <=> fx-translucent-menus;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            toggled(val) => { fx-config-changed(); }
+                        }
+
+                        ToggleSwitch {
+                            text: "Зебра-строки в таблице и списке файлов Проводника";
+                            checked <=> fx-zebra-stripes;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            toggled(val) => { fx-config-changed(); }
+                        }
+
+                        ToggleSwitch {
+                            text: "Скрывать пунктирную рамку фокуса в списке файлов Проводника";
+                            checked <=> fx-hide-focus-border;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            toggled(val) => { fx-config-changed(); }
+                        }
+
+                        Text {
+                            text: "Встроенный модуль Проводника: " + native-hooks-status-text;
+                            font-size: 12px;
+                            color: text-muted;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            FluentButton {
+                                text: "Подключить к Проводнику";
+                                dark-mode: dark-mode;
+                                accent: accent-color;
+                                clicked => { attach-explorer-hooks-clicked(); }
+                            }
+                        }
+                    }
+                }
+
+                // Секция 3: Размер папок в родной колонке Проводника
+                Rectangle {
+                    background: bg-panel;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: border-subtle;
+
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        Text {
+                            text: "Размер папок в родной колонке «Размер»";
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: text-primary;
+                        }
+
+                        ToggleSwitch {
+                            text: "Рассчитывать размер папок (Everything IPC + постоянный кэш)";
+                            checked <=> fx-folder-size-enabled;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            toggled(val) => { fx-config-changed(); }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: "Нагрузка на диск при фоновом сканировании без Everything:";
+                                font-size: 12px;
+                                color: text-secondary;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+
+                                FluentButton {
+                                    text: "Тихий (до 10% диска)";
+                                    selected: fx-io-load == 0;
+                                    dark-mode: dark-mode;
+                                    accent: accent-color;
+                                    clicked => {
+                                        fx-io-load = 0;
+                                        fx-config-changed();
+                                    }
+                                }
+
+                                FluentButton {
+                                    text: "Средний (~35%)";
+                                    selected: fx-io-load == 1;
+                                    dark-mode: dark-mode;
+                                    accent: accent-color;
+                                    clicked => {
+                                        fx-io-load = 1;
+                                        fx-config-changed();
+                                    }
+                                }
+
+                                FluentButton {
+                                    text: "Быстрый";
+                                    selected: fx-io-load == 2;
+                                    dark-mode: dark-mode;
+                                    accent: accent-color;
+                                    clicked => {
+                                        fx-io-load = 2;
+                                        fx-config-changed();
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "В тихом режиме нагрузка на диск не превышает ~10%. Крупные папки могут анализироваться долго (вплоть до 30 минут), но посчитанный размер сохраняется на диск и больше не пересчитывается без изменений.";
+                                font-size: 11px;
+                                color: text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        ToggleSwitch {
+                            text: "Смешивать папки и файлы при сортировке по колонке «Размер»";
+                            checked <=> fx-mix-sort;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            toggled(val) => { fx-config-changed(); }
+                        }
+
+                        ToggleSwitch {
+                            text: "Сканировать сетевые папки (UNC / сетевые диски)";
+                            checked <=> fx-include-network;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
+                            toggled(val) => { fx-config-changed(); }
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: everything-status-text;
+                                font-size: 12px;
+                                color: text-muted;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+
+                            FluentButton {
+                                text: "Очистить кэш размеров";
+                                dark-mode: dark-mode;
+                                accent: accent-color;
+                                clicked => { clear-size-cache-clicked(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Вкладка 3: Настройки системы
+        if active-tab == 3 : VerticalLayout {
             spacing: 16px;
             padding: 10px;
             vertical-stretch: 1;
@@ -377,18 +1084,75 @@ export component SettingsWindow inherits Window {
             ToggleSwitch {
                 text: "Быстрый предпросмотр файлов по клавише «Пробел» (QuickLook)";
                 checked <=> quicklook-enabled;
+                dark-mode: dark-mode;
+                accent: accent-color;
                 toggled(val) => { quicklook-toggled(val); }
             }
 
             ToggleSwitch {
                 text: "Автозапуск ExplorerTags при входе в Windows";
                 checked <=> autostart-enabled;
+                dark-mode: dark-mode;
+                accent: accent-color;
                 toggled(val) => { autostart-toggled(val); }
             }
 
             Rectangle {
                 height: 1px;
-                background: #27272a;
+                background: border-subtle;
+            }
+
+            VerticalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: "Тема интерфейса ExplorerTags:";
+                    font-size: 13px;
+                    color: text-secondary;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    FluentButton {
+                        text: "Как в Windows";
+                        selected: theme-mode == 0;
+                        dark-mode: dark-mode;
+                        accent: accent-color;
+                        clicked => {
+                            theme-mode = 0;
+                            theme-mode-changed(0);
+                        }
+                    }
+
+                    FluentButton {
+                        text: "Тёмная";
+                        selected: theme-mode == 1;
+                        dark-mode: dark-mode;
+                        accent: accent-color;
+                        clicked => {
+                            theme-mode = 1;
+                            theme-mode-changed(1);
+                        }
+                    }
+
+                    FluentButton {
+                        text: "Светлая";
+                        selected: theme-mode == 2;
+                        dark-mode: dark-mode;
+                        accent: accent-color;
+                        clicked => {
+                            theme-mode = 2;
+                            theme-mode-changed(2);
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: border-subtle;
             }
 
             VerticalLayout {
@@ -398,18 +1162,20 @@ export component SettingsWindow inherits Window {
                 Text {
                     text: "Кэш сгенерированных иконок:";
                     font-size: 13px;
-                    color: #d4d4d8;
+                    color: text-secondary;
                 }
 
                 FluentButton {
                     text: "Очистить кэш кастомных иконок";
+                    dark-mode: dark-mode;
+                    accent: accent-color;
                     clicked => { clear-icon-cache-clicked(); }
                 }
             }
         }
 
-        // Вкладка 3: Палитра и генератор цветов
-        if active-tab == 3 : VerticalLayout {
+        // Вкладка 4: Палитра и генератор цветов
+        if active-tab == 4 : VerticalLayout {
             spacing: 14px;
             padding: 10px;
             vertical-stretch: 1;
@@ -423,9 +1189,9 @@ export component SettingsWindow inherits Window {
                     width: 72px;
                     height: 72px;
                     border-radius: 10px;
-                    background: #242427;
+                    background: bg-card;
                     border-width: 1px;
-                    border-color: #343438;
+                    border-color: border-card;
 
                     Image {
                         source: test-icon-preview;
@@ -446,7 +1212,7 @@ export component SettingsWindow inherits Window {
                         Text {
                             text: "HEX: #";
                             font-size: 14px;
-                            color: #d4d4d8;
+                            color: text-secondary;
                             vertical-alignment: center;
                         }
 
@@ -459,14 +1225,16 @@ export component SettingsWindow inherits Window {
                         FluentButton {
                             text: "Сгенерировать";
                             primary: true;
+                            dark-mode: dark-mode;
+                            accent: accent-color;
                             clicked => { generate-test-color(test-color-hex); }
                         }
                     }
 
                     Text {
-                        text: "Проверьте качество генерации любого оттенка на эталонной папке Windows 11";
+                        text: "Проверьте генерацию оттенка на эталонной иконке папки Windows";
                         font-size: 12px;
-                        color: #71717a;
+                        color: text-muted;
                     }
                 }
             }
@@ -478,132 +1246,664 @@ export component SettingsWindow inherits Window {
 // Окно Быстрого Предпросмотра (Quick Look)
 // -------------------------------------------------------------
 export component QuickLookWindow inherits Window {
-    title: "QuickLook";
+    title: "ExplorerTags QuickLook";
     no-frame: true;
     always-on-top: true;
-    preferred-width: 620px;
-    preferred-height: 440px;
-    background: #18181baa;
+    preferred-width: 760px;
+    preferred-height: 520px;
+    min-width: 440px;
+    min-height: 320px;
+    background: transparent;
     default-font-family: "Segoe UI Variable, Segoe UI, sans-serif";
 
+    in-out property <bool> dark-mode: true;
+    in-out property <color> accent-color: #0078d4;
+
+    property <color> ql-bg: dark-mode ? #141416 : #ffffff;
+    property <color> ql-header: dark-mode ? #18181b : #f8fafc;
+    property <color> ql-viewport: dark-mode ? #101012 : #f4f4f5;
+    property <color> ql-card: dark-mode ? #18181b : #ffffff;
+    property <color> ql-border: dark-mode ? #27272a : #e4e4e7;
+    property <color> ql-text: dark-mode ? #f4f4f5 : #09090b;
+    property <color> ql-muted: dark-mode ? #a1a1aa : #52525b;
+
     in property <string> file-name: "Документ";
+    in property <string> file-path: "";
     in property <string> file-size: "";
-    in property <string> file-type: "";
+    in property <string> metadata-badge: "";
+    in property <string> file-icon: "📄";
+    in property <int> view-mode: 0; // 0: Generic, 1: Image, 2: Code, 3: Zip, 4: Folder, 5: Pdf, 6: Media
+
+    // Image & PDF
     in property <image> image-preview;
-    in property <string> text-content: "";
-    in property <bool> is-image: false;
-    in property <bool> is-text: false;
+    in property <int> image-width: 0;
+    in property <int> image-height: 0;
+    in property <bool> has-transparency: false;
+    in-out property <bool> image-actual-size: false;
+
+    // Code & Text
+    in property <[HighlightLine]> code-lines: [];
+    in property <string> code-language: "";
+    in property <string> code-stats: "";
+    in-out property <bool> code-search-visible: false;
+    in-out property <string> code-search-query: "";
+
+    // Zip & Folder
+    in property <[ZipEntryItem]> zip-entries: [];
+    in property <string> zip-summary: "";
+
+    // Folder
+    in property <int> folder-items-count: 0;
+    in property <string> folder-total-size: "";
+    in property <string> folder-tag: "";
+    in property <string> folder-details: "";
+
+    // Media
+    in property <string> media-title: "";
+    in property <string> media-info: "";
+
+    // Action button text
+    in property <string> action-button-text: "Открыть файл";
 
     callback close-clicked();
+    callback open-with-clicked();
+    callback code-search-changed(string);
 
     Rectangle {
-        border-radius: 10px;
+        border-radius: 12px;
         border-width: 1px;
-        border-color: #3f3f46aa;
-        background: #18181bdd;
+        border-color: ql-border;
+        background: ql-bg;
+        clip: true;
 
         VerticalLayout {
-            padding: 12px;
-            spacing: 10px;
+            padding: 0px;
+            spacing: 0px;
 
-            // Шапка окна
-            HorizontalLayout {
-                alignment: space-between;
-                height: 28px;
+            // 1. Верхняя панель (Header)
+            Rectangle {
+                height: 42px;
+                background: ql-header;
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: ql-border;
+                }
 
                 HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
+                    padding-left: 14px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    alignment: space-between;
 
-                    Text {
-                        text: file-name;
-                        font-size: 14px;
-                        font-weight: 600;
-                        color: #f4f4f5;
-                        overflow: elide;
-                        vertical-alignment: center;
-                    }
-
-                    if file-size != "" : Text {
-                        text: "• " + file-size;
-                        font-size: 12px;
-                        color: #a1a1aa;
-                        vertical-alignment: center;
-                    }
-                }
-
-                FluentButton {
-                    text: "✕";
-                    min-width: 28px;
-                    clicked => { close-clicked(); }
-                }
-            }
-
-            Rectangle {
-                height: 1px;
-                background: #27272a;
-            }
-
-            // Область предпросмотра
-            if is-image : Rectangle {
-                clip: true;
-                vertical-stretch: 1;
-
-                Image {
-                    source: image-preview;
-                    width: parent.width;
-                    height: parent.height;
-                    image-fit: contain;
-                }
-            }
-
-            if is-text : Rectangle {
-                vertical-stretch: 1;
-                background: #121214;
-                border-radius: 6px;
-                border-width: 1px;
-                border-color: #27272a;
-                clip: true;
-
-                ScrollView {
-                    VerticalLayout {
-                        padding: 12px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
 
                         Text {
-                            text: text-content;
-                            font-family: "Cascadia Code, Consolas, Courier New, monospace";
-                            font-size: 12px;
-                            color: #d4d4d8;
-                            wrap: word-wrap;
+                            text: file-icon;
+                            font-size: 15px;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: file-name;
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: ql-text;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+
+                        if metadata-badge != "" : Rectangle {
+                            border-radius: 4px;
+                            background: transparent;
+                            border-width: 1px;
+                            border-color: ql-border;
+                            height: 22px;
+                            y: (parent.height - 22px) / 2;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                alignment: center;
+
+                                Text {
+                                    text: metadata-badge;
+                                    font-size: 11px;
+                                    color: ql-muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
+
+                        // Переключатель масштаба для изображений и PDF
+                        if (view-mode == 1 || view-mode == 5) && image-width > 0 : Rectangle {
+                            height: 26px;
+                            border-radius: 5px;
+                            background: image-actual-size ? (dark-mode ? #27272a : #e4e4e7) : transparent;
+                            border-width: 1px;
+                            border-color: image-actual-size ? accent-color : ql-border;
+
+                            touch-zoom := TouchArea {
+                                clicked => { image-actual-size = !image-actual-size; }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                alignment: center;
+
+                                Text {
+                                    text: image-actual-size ? "По окну" : "100%";
+                                    font-size: 11px;
+                                    color: ql-text;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Поиск по тексту в режиме кода/документа
+                        if view-mode == 2 : Rectangle {
+                            height: 26px;
+                            border-radius: 5px;
+                            background: code-search-visible ? (dark-mode ? #27272a : #e4e4e7) : transparent;
+                            border-width: 1px;
+                            border-color: code-search-visible ? accent-color : ql-border;
+
+                            touch-find := TouchArea {
+                                clicked => {
+                                    code-search-visible = !code-search-visible;
+                                    if !code-search-visible {
+                                        code-search-query = "";
+                                        code-search-changed("");
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                alignment: center;
+
+                                Text {
+                                    text: "Поиск";
+                                    font-size: 11px;
+                                    color: ql-text;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 26px;
+                            border-radius: 5px;
+                            background: touch-open.pressed ? (dark-mode ? #27272a : #e4e4e7) : (touch-open.has-hover ? (dark-mode ? #222225 : #f4f4f5) : transparent);
+                            border-width: 1px;
+                            border-color: touch-open.has-hover ? accent-color : ql-border;
+
+                            touch-open := TouchArea {
+                                clicked => { open-with-clicked(); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 5px;
+                                alignment: center;
+
+                                Text {
+                                    text: "↗";
+                                    font-size: 11px;
+                                    color: ql-muted;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: "Открыть";
+                                    font-size: 12px;
+                                    font-weight: 500;
+                                    color: ql-text;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 26px;
+                            height: 26px;
+                            border-radius: 5px;
+                            background: touch-close.pressed ? #4a1c1c : (touch-close.has-hover ? #361717 : (dark-mode ? #222225 : #f4f4f5));
+                            border-width: 1px;
+                            border-color: touch-close.has-hover ? #e11d48 : ql-border;
+
+                            touch-close := TouchArea {
+                                clicked => { close-clicked(); }
+                            }
+
+                            Path {
+                                width: 10px;
+                                height: 10px;
+                                stroke: touch-close.has-hover ? #ffffff : ql-muted;
+                                stroke-width: 1.5px;
+                                commands: "M 0 0 L 10 10 M 10 0 L 0 10";
+                            }
                         }
                     }
                 }
             }
 
-            if !is-image && !is-text : VerticalLayout {
+            // 2. Область отображения контента (Viewport)
+            Rectangle {
                 vertical-stretch: 1;
-                alignment: center;
-                spacing: 8px;
+                clip: true;
 
-                Text {
-                    text: "📄";
-                    font-size: 48px;
-                    horizontal-alignment: center;
+                // 2.1 ИЗОБРАЖЕНИЕ
+                if view-mode == 1 : Rectangle {
+                    background: ql-viewport;
+
+                    if !image-actual-size : Image {
+                        source: image-preview;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: contain;
+                    }
+
+                    if image-actual-size : ScrollView {
+                        width: 100%;
+                        height: 100%;
+                        content-width: max(self.width, image-width * 1px);
+                        content-height: max(self.height, image-height * 1px);
+
+                        Image {
+                            source: image-preview;
+                            width: image-width * 1px;
+                            height: image-height * 1px;
+                            image-fit: contain;
+                        }
+                    }
                 }
 
-                Text {
-                    text: file-name;
-                    font-size: 15px;
-                    font-weight: 500;
-                    color: #f4f4f5;
-                    horizontal-alignment: center;
+                // 2.2 КОД И ТЕКСТ С ПОДСВЕТКОЙ И ПОИСКОМ
+                if view-mode == 2 : VerticalLayout {
+                    padding: 0px;
+                    spacing: 0px;
+
+                    if code-search-visible : Rectangle {
+                        height: 40px;
+                        background: ql-header;
+
+                        Rectangle {
+                            y: parent.height - 1px;
+                            width: parent.width;
+                            height: 1px;
+                            background: ql-border;
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            alignment: start;
+
+                            LineEdit {
+                                placeholder-text: "Поиск строки в файле...";
+                                text <=> code-search-query;
+                                horizontal-stretch: 1;
+                                height: 28px;
+                                edited(q) => { code-search-changed(q); }
+                            }
+
+                            FluentButton {
+                                text: "Сброс";
+                                dark-mode: dark-mode;
+                                accent: accent-color;
+                                clicked => {
+                                    code-search-query = "";
+                                    code-search-changed("");
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: #101012;
+                        clip: true;
+
+                        ScrollView {
+                            width: 100%;
+                            height: 100%;
+
+                            VerticalLayout {
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                padding-left: 8px;
+                                padding-right: 12px;
+                                spacing: 2px;
+
+                                for line in code-lines : HorizontalLayout {
+                                    spacing: 0px;
+                                    alignment: start;
+
+                                    Text {
+                                        text: line.line-number;
+                                        font-family: "Cascadia Code, Consolas, Courier New, monospace";
+                                        font-size: 12px;
+                                        color: #52525b;
+                                        horizontal-alignment: right;
+                                        width: 38px;
+                                    }
+
+                                    Rectangle {
+                                        width: 1px;
+                                        background: #242428;
+                                    }
+
+                                    Rectangle {
+                                        width: 10px;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 0px;
+                                        alignment: start;
+
+                                        for span in line.spans : Text {
+                                            text: span.text;
+                                            color: span.color;
+                                            font-family: "Cascadia Code, Consolas, Courier New, monospace";
+                                            font-size: 12px;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 24px;
+                        background: ql-header;
+
+                        Rectangle {
+                            y: 0px;
+                            width: parent.width;
+                            height: 1px;
+                            background: ql-border;
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            alignment: space-between;
+
+                            Text {
+                                text: code-language;
+                                font-size: 11px;
+                                color: ql-muted;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: code-stats;
+                                font-size: 11px;
+                                color: ql-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
                 }
 
-                Text {
-                    text: file-type + " " + file-size;
-                    font-size: 12px;
-                    color: #71717a;
-                    horizontal-alignment: center;
+                // 2.3 ZIP АРХИВ И 2.4 ПАПКА
+                if view-mode == 3 || view-mode == 4 : VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    Rectangle {
+                        height: 28px;
+                        background: ql-card;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: ql-border;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            alignment: start;
+
+                            Text {
+                                text: zip-summary;
+                                font-size: 12px;
+                                color: ql-muted;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: ql-viewport;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: ql-border;
+                        clip: true;
+
+                        ScrollView {
+                            width: 100%;
+                            height: 100%;
+
+                            VerticalLayout {
+                                padding: 6px;
+                                spacing: 2px;
+
+                                for entry in zip-entries : Rectangle {
+                                    height: 26px;
+                                    border-radius: 4px;
+                                    background: touch-entry.has-hover ? (dark-mode ? #1c1c20 : #e4e4e7) : transparent;
+
+                                    touch-entry := TouchArea {}
+
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        alignment: space-between;
+
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            alignment: start;
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+
+                                            Text {
+                                                text: entry.is-dir ? "📁" : "📄";
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                            }
+
+                                            Text {
+                                                text: entry.name;
+                                                font-size: 12px;
+                                                font-family: "Cascadia Code, Segoe UI, sans-serif";
+                                                color: ql-text;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+
+                                        Text {
+                                            text: entry.size;
+                                            font-size: 11px;
+                                            color: ql-muted;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2.5 PDF И ОФИСНЫЕ ДОКУМЕНТЫ
+                if view-mode == 5 : Rectangle {
+                    background: ql-viewport;
+
+                    if !image-actual-size : Image {
+                        source: image-preview;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: contain;
+                    }
+
+                    if image-actual-size : ScrollView {
+                        width: 100%;
+                        height: 100%;
+                        content-width: max(self.width, image-width * 1px);
+                        content-height: max(self.height, image-height * 1px);
+
+                        Image {
+                            source: image-preview;
+                            width: image-width * 1px;
+                            height: image-height * 1px;
+                            image-fit: contain;
+                        }
+                    }
+                }
+
+                // 2.6 МЕДИА
+                if view-mode == 6 : VerticalLayout {
+                    alignment: center;
+
+                    HorizontalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            width: 380px;
+                            background: ql-card;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: ql-border;
+
+                            VerticalLayout {
+                                padding: 24px;
+                                spacing: 14px;
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 64px;
+                                    height: 64px;
+                                    border-radius: 14px;
+                                    background: ql-viewport;
+                                    border-width: 1px;
+                                    border-color: ql-border;
+
+                                    Text {
+                                        text: file-icon;
+                                        font-size: 32px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Text {
+                                    text: file-name;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                    color: ql-text;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: media-info;
+                                    font-size: 12px;
+                                    color: ql-muted;
+                                    horizontal-alignment: center;
+                                }
+
+                                FluentButton {
+                                    text: "Воспроизвести в системе";
+                                    primary: true;
+                                    dark-mode: dark-mode;
+                                    accent: accent-color;
+                                    clicked => { open-with-clicked(); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2.0 ОБЩИЙ ФАЙЛ (GENERIC)
+                if view-mode == 0 : VerticalLayout {
+                    alignment: center;
+
+                    HorizontalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            width: 380px;
+                            background: ql-card;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: ql-border;
+
+                            VerticalLayout {
+                                padding: 24px;
+                                spacing: 14px;
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 64px;
+                                    height: 64px;
+                                    border-radius: 14px;
+                                    background: ql-viewport;
+                                    border-width: 1px;
+                                    border-color: ql-border;
+
+                                    Text {
+                                        text: file-icon;
+                                        font-size: 32px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Text {
+                                    text: file-name;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                    color: ql-text;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: folder-details;
+                                    font-size: 12px;
+                                    color: ql-muted;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+
+                                FluentButton {
+                                    text: root.action-button-text != "" ? root.action-button-text : "Открыть файл";
+                                    dark-mode: dark-mode;
+                                    accent: accent-color;
+                                    clicked => { open-with-clicked(); }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

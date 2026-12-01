@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Optional Sparse MSIX Package Manifest for Windows 11 Top-Level Context Menu Integration -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  IgnorableNamespaces="uap uap3 rescap desktop4 com">
+
+  <Identity
+    Name="Atabek.ExplorerTags"
+    Publisher="CN=Atabek"
+    Version="2.0.0.0" />
+
+  <Properties>
+    <DisplayName>ExplorerTags</DisplayName>
+    <PublisherDisplayName>Atabek</PublisherDisplayName>
+    <Logo>Icons\Blue 1 Folder.ico</Logo>
+    <uap:SupportedUsers>multiple</uap:SupportedUsers>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="ru-ru" />
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application
+      Id="ExplorerTagsApp"
+      Executable="explorer-tags-tray.exe"
+      EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="ExplorerTags"
+        Description="Цветовая маркировка папок, теги, QuickLook и размеры папок в Проводнике"
+        Square150x150Logo="Icons\Blue 1 Folder.ico"
+        Square44x44Logo="Icons\Blue 1 Folder.ico"
+        BackgroundColor="transparent"
+        AppListEntry="none" />
+      <Extensions>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop4:ItemType Type="Directory">
+              <desktop4:Verb Id="ExplorerTagsConfigure" Clsid="A1B2C3D4-1111-4444-8888-E5F6A7B8C9D0" />
+            </desktop4:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="ExplorerTags Context Menu">
+              <com:Class Id="A1B2C3D4-1111-4444-8888-E5F6A7B8C9D0" Path="ExplorerTags.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <uap3:Capability Name="allowElevation" />
+  </Capabilities>
+</Package>

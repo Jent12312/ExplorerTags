@@ -12,6 +12,7 @@ use windows::Win32::UI::Shell::{
     SHFOLDERCUSTOMSETTINGS,
 };
 
+use crate::registry::parse_tag_list;
 use crate::shell_notify::notify_shell_folder_updated;
 
 const SHELL_CLASS_INFO: &str = ".ShellClassInfo";
@@ -22,6 +23,7 @@ const EXPLORER_TAGS_SECTION: &str = "ExplorerTags";
 pub struct FolderState {
     pub folder_path: PathBuf,
     pub tag: Option<String>,
+    pub tags: Vec<String>,
     pub icon_path: Option<String>,
 }
 
@@ -174,6 +176,14 @@ pub fn decode_ini_bytes(bytes: &[u8]) -> String {
             .collect();
         return String::from_utf16_lossy(&u16s);
     }
+    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+        // UTF-16 BE with BOM
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
     if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
         // UTF-8 with BOM
         return String::from_utf8_lossy(&bytes[3..]).into_owned();
@@ -197,6 +207,7 @@ pub fn decode_ini_bytes(bytes: &[u8]) -> String {
             ) -> i32;
         }
         const CP_ACP: u32 = 0;
+        // SAFETY: Декодируем байтовый буфер через Win32 MultiByteToWideChar с валидной длиной.
         unsafe {
             let len = MultiByteToWideChar(
                 CP_ACP,
@@ -238,12 +249,14 @@ pub fn write_desktop_ini<P: AsRef<Path>>(folder_path: P, ini_doc: &IniDocument) 
     if ini_doc.is_empty() {
         // Если настроек не осталось, можно удалить desktop.ini и снять ReadOnly с папки
         if ini_path.exists() {
+            // SAFETY: `ini_w` является NUL-терминированным UTF-16 путём.
             unsafe {
                 SetFileAttributesW(PCWSTR(ini_w.as_ptr()), FILE_ATTRIBUTE_NORMAL).ok();
             }
             fs::remove_file(&ini_path).map_err(|e| e.to_string())?;
         }
 
+        // SAFETY: `folder_w` является NUL-терминированным UTF-16 путём.
         unsafe {
             let attr = GetFileAttributesW(PCWSTR(folder_w.as_ptr()));
             if attr != INVALID_FILE_ATTRIBUTES {
@@ -258,6 +271,7 @@ pub fn write_desktop_ini<P: AsRef<Path>>(folder_path: P, ini_doc: &IniDocument) 
 
     // Снимаем временные атрибуты с ini для возможности перезаписи
     if ini_path.exists() {
+        // SAFETY: `ini_w` является NUL-терминированным UTF-16 путём.
         unsafe {
             SetFileAttributesW(PCWSTR(ini_w.as_ptr()), FILE_ATTRIBUTE_NORMAL).ok();
         }
@@ -277,6 +291,7 @@ pub fn write_desktop_ini<P: AsRef<Path>>(folder_path: P, ini_doc: &IniDocument) 
     drop(file);
 
     // Устанавливаем системные атрибуты на desktop.ini
+    // SAFETY: `ini_w` и `folder_w` являются валидными NUL-терминированными UTF-16 путями.
     unsafe {
         SetFileAttributesW(
             PCWSTR(ini_w.as_ptr()),
@@ -299,22 +314,30 @@ pub fn write_desktop_ini<P: AsRef<Path>>(folder_path: P, ini_doc: &IniDocument) 
     Ok(())
 }
 
-/// Получает текущее состояние папки (текущий тег и путь к иконке)
+/// Получает текущее состояние папки (текущие теги и путь к иконке)
 pub fn get_folder_state<P: AsRef<Path>>(folder_path: P) -> FolderState {
     let p = folder_path.as_ref();
     let mut state = FolderState {
         folder_path: p.to_path_buf(),
         tag: None,
+        tags: Vec::new(),
         icon_path: None,
     };
 
     if let Some(ini) = read_desktop_ini(p) {
-        // Сначала ищем в ProjectTag, затем в InfoTip
-        state.tag = ini
+        let raw_tag = ini
             .get_value(EXPLORER_TAGS_SECTION, "ProjectTag")
             .or_else(|| ini.get_value(SHELL_CLASS_INFO, "InfoTip"))
             .cloned()
             .filter(|s| !s.is_empty());
+
+        if let Some(raw) = raw_tag {
+            let parsed = parse_tag_list(&raw);
+            if !parsed.is_empty() {
+                state.tag = Some(parsed.join("; "));
+                state.tags = parsed;
+            }
+        }
 
         state.icon_path = ini
             .get_value(SHELL_CLASS_INFO, "IconResource")
@@ -326,11 +349,21 @@ pub fn get_folder_state<P: AsRef<Path>>(folder_path: P) -> FolderState {
     state
 }
 
-/// Применяет цвет (иконку) и/или тег к папке
+/// Применяет цвет (иконку) и/или один тег к папке
 pub fn apply_folder_settings<P: AsRef<Path>>(
     folder_path: P,
     icon_path: Option<&str>,
     tag: Option<&str>,
+) -> Result<(), String> {
+    let tags_vec = tag.map(parse_tag_list);
+    apply_folder_settings_multi(folder_path, icon_path, tags_vec.as_deref())
+}
+
+/// Применяет цвет (иконку) и/или список тегов к папке
+pub fn apply_folder_settings_multi<P: AsRef<Path>>(
+    folder_path: P,
+    icon_path: Option<&str>,
+    tags: Option<&[String]>,
 ) -> Result<(), String> {
     let folder_path = folder_path.as_ref();
     let mut ini = read_desktop_ini(folder_path).unwrap_or_default();
@@ -346,11 +379,22 @@ pub fn apply_folder_settings<P: AsRef<Path>>(
         }
     }
 
-    if let Some(t) = tag {
-        if !t.is_empty() {
-            ini.set_value(SHELL_CLASS_INFO, "InfoTip", t);
-            ini.set_value(SUMMARY_INFO_SECTION, "Prop5", &format!("31,{t}"));
-            ini.set_value(EXPLORER_TAGS_SECTION, "ProjectTag", t);
+    if let Some(tag_slice) = tags {
+        let cleaned: Vec<String> = tag_slice
+            .iter()
+            .flat_map(|t| parse_tag_list(t))
+            .fold(Vec::new(), |mut acc, t| {
+                if !acc.contains(&t) {
+                    acc.push(t);
+                }
+                acc
+            });
+
+        if !cleaned.is_empty() {
+            let joined = cleaned.join("; ");
+            ini.set_value(SHELL_CLASS_INFO, "InfoTip", &joined);
+            ini.set_value(SUMMARY_INFO_SECTION, "Prop5", &format!("31,{joined}"));
+            ini.set_value(EXPLORER_TAGS_SECTION, "ProjectTag", &joined);
         } else {
             // Очищаем тег
             ini.remove_key(SHELL_CLASS_INFO, "InfoTip");
@@ -431,7 +475,7 @@ pub fn reset_folder<P: AsRef<Path>>(folder_path: P) -> Result<(), String> {
 fn sync_registry_after_change(folder_path: &Path) {
     let state = get_folder_state(folder_path);
     let mut reg = crate::registry::FolderRegistry::load();
-    if state.tag.is_none() && state.icon_path.is_none() {
+    if state.tags.is_empty() && state.icon_path.is_none() {
         reg.remove(folder_path);
     } else {
         let (vol, fid) = match crate::file_id::get_folder_file_id(folder_path) {
@@ -441,10 +485,13 @@ fn sync_registry_after_change(folder_path: &Path) {
         reg.upsert(crate::registry::TaggedFolderRecord {
             path: folder_path.to_path_buf(),
             tag: state.tag,
+            tags: state.tags,
             icon_path: state.icon_path,
             color_hex: None,
             volume_serial: vol,
             file_id: fid,
+            cached_size_bytes: None,
+            is_dir: Some(true),
             updated_at: crate::registry::current_timestamp(),
         });
     }
@@ -463,6 +510,7 @@ fn call_sh_custom_settings_icon(folder_path: &Path, icon_path: &str) {
         ..Default::default()
     };
 
+    // SAFETY: `fcs` инициализирован валидными wide-строками `icon_w` и `folder_w` на время вызова.
     unsafe {
         SHGetSetFolderCustomSettings(
             &mut fcs,
@@ -485,6 +533,7 @@ fn call_sh_custom_settings_reset_icon(folder_path: &Path) {
         ..Default::default()
     };
 
+    // SAFETY: `fcs` инициализирован валидными wide-строками `empty_w` и `folder_w` на время вызова.
     unsafe {
         SHGetSetFolderCustomSettings(
             &mut fcs,
@@ -508,6 +557,7 @@ fn call_sh_custom_settings_reset_all(folder_path: &Path) {
         ..Default::default()
     };
 
+    // SAFETY: `fcs` инициализирован валидными wide-строками `empty_w` и `folder_w` на время вызова.
     unsafe {
         SHGetSetFolderCustomSettings(
             &mut fcs,
@@ -588,6 +638,20 @@ mod tests {
         reset_folder(folder_path).unwrap();
         let state_reset = get_folder_state(folder_path);
         assert_eq!(state_reset.tag, None);
+        assert!(state_reset.tags.is_empty());
         assert_eq!(state_reset.icon_path, None);
+    }
+
+    #[test]
+    fn test_folder_multi_tags() {
+        let dir = tempdir().unwrap();
+        let folder_path = dir.path();
+
+        let tags = vec!["🔥 Срочно".to_string(), "⭐ Важно".to_string(), "🔥 Срочно".to_string()];
+        apply_folder_settings_multi(folder_path, None, Some(&tags)).unwrap();
+
+        let state = get_folder_state(folder_path);
+        assert_eq!(state.tags, vec!["🔥 Срочно", "⭐ Важно"]);
+        assert_eq!(state.tag.as_deref(), Some("🔥 Срочно; ⭐ Важно"));
     }
 }

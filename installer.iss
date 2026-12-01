@@ -21,8 +21,9 @@ Source: "target\release\ExplorerTagsUI.exe"; DestDir: "{app}"; Flags: ignorevers
 ; 3. Фоновый трей-агент (настройки, QuickLook, мониторинг)
 Source: "target\release\explorer-tags-tray.exe"; DestDir: "{app}"; Flags: ignoreversion
 
-; 4. Схема свойств Windows
+; 4. Схема свойств Windows и опциональный Win11 Sparse Manifest
 Source: "res\PropertySchema.propdesc"; DestDir: "{app}"; Flags: ignoreversion
+Source: "res\AppxManifest.xml"; DestDir: "{app}"; Flags: ignoreversion
 
 ; 5. Папка с цветными иконками папок
 Source: "Icons\*"; DestDir: "{app}\Icons"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
@@ -54,6 +55,7 @@ Root: HKCU; Subkey: "Software\Classes\Folder\PropertyHandler"; ValueType: string
 Root: HKCU; Subkey: "Software\Classes\Directory"; ValueName: "FullDetails"; ValueType: string; ValueData: "prop:System.ItemNameDisplay;ExplorerTags.ProjectTag;System.ItemDateModified;System.ItemType;System.Size"; Flags: uninsdeletevalue
 
 ; --- 4. Автозапуск трей-агента при входе в Windows ---
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "ExplorerTagsCompanion"; Flags: deletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "ExplorerTagsTray"; ValueType: string; ValueData: """{app}\explorer-tags-tray.exe"""; Flags: uninsdeletevalue
 
 [Run]

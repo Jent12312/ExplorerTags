@@ -1,18 +1,49 @@
 pub mod desktop_ini;
 pub mod file_id;
+pub mod folder_size;
+pub mod folder_size_cache;
 pub mod guids;
 pub mod icon_tint;
+pub mod ipc_broker;
+pub mod item_tags;
+pub mod pe_symbols;
 pub mod registry;
 pub mod shell_notify;
+pub mod storage_lock;
 pub mod tags_store;
+pub mod theme;
 
 pub use desktop_ini::{
-    apply_folder_settings, get_folder_state, read_desktop_ini, remove_folder_color,
-    remove_folder_tag, reset_folder, write_desktop_ini, FolderState, IniDocument,
+    apply_folder_settings, apply_folder_settings_multi, get_folder_state, read_desktop_ini,
+    remove_folder_color, remove_folder_tag, reset_folder, write_desktop_ini, FolderState,
+    IniDocument,
 };
-pub use file_id::get_folder_file_id;
+pub use file_id::{get_folder_file_id, resolve_folder_by_file_id};
+pub use folder_size::{
+    calculate_folder_size, calculate_folder_size_walk, format_size_human,
+    is_everything_ipc_available, is_network_path, is_system_folder, normalize_folder_key,
+    query_everything_folder_size, FolderSizeOptions, FolderSizeResult, FolderSizeSource,
+    IoLoadProfile,
+};
+pub use folder_size_cache::{
+    extract_local_drive_root, CacheLookup, CachedFolderSizeEntry, FolderSizeCacheStore,
+};
 pub use guids::*;
 pub use icon_tint::{get_or_create_tinted_icon, tint_ico_bytes};
-pub use registry::{FolderRegistry, TaggedFolderRecord};
+pub use ipc_broker::{
+    send_broker_request, start_broker_server, BrokerRequest, BrokerResponse, ExplorerFxSnapshot,
+    BROKER_PIPE_NAME,
+};
+pub use item_tags::{
+    apply_item_settings, get_item_state, read_file_tags_ads, read_item_tags, remove_item_tags,
+    reset_item, write_file_tags_ads,
+};
+pub use pe_symbols::{
+    ensure_storage_symbols_resolved, extract_pe_rsds, load_cached_storage_offsets,
+    system_windows_storage_path, PeDebugInfo, StorageSymbolOffsets,
+};
+pub use registry::{parse_tag_list, FolderRegistry, TaggedFolderRecord};
 pub use shell_notify::notify_shell_folder_updated;
-pub use tags_store::{TagsConfig, TagsStore};
+pub use storage_lock::{atomic_write_bytes, NamedMutexGuard};
+pub use tags_store::{TagItem, TagsConfig, TagsStore};
+pub use theme::{detect_system_theme, SystemTheme};

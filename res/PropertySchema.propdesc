@@ -9,8 +9,8 @@
       <!-- Разрешаем показывать как колонку и искать по ней -->
       <searchInfo inInvertedIndex="true" isColumn="true"/>
       
-      <!-- Тип данных - Строка (String) -->
-      <typeInfo type="String" multipleValues="false" isViewable="true" isQueryable="true"/>
+      <!-- Тип данных - Строка с поддержкой множественных значений (через "; ") -->
+      <typeInfo type="String" multipleValues="true" isViewable="true" isQueryable="true"/>
       
       <!-- Название колонки, которое увидит пользователь -->
       <labelInfo label="Тег проекта" />

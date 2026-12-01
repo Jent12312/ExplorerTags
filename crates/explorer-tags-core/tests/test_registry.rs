@@ -13,10 +13,13 @@ fn test_registry_add_find_and_rename() {
     let rec = TaggedFolderRecord {
         path: sample_path.clone(),
         tag: Some("⭐ Важно".to_string()),
+        tags: vec!["⭐ Важно".to_string(), "🔥 Срочно".to_string()],
         icon_path: None,
         color_hex: Some("FF5722".to_string()),
         volume_serial: Some(12345678),
         file_id: Some("0102030405060708090a0b0c0d0e0f10".to_string()),
+        cached_size_bytes: Some(4096),
+        is_dir: Some(true),
         updated_at: 1000,
     };
 
@@ -30,20 +33,53 @@ fn test_registry_add_find_and_rename() {
 
     // Find by path
     let found = reg2.find_by_path(&sample_path).expect("Should find by path");
-    assert_eq!(found.tag.as_deref(), Some("⭐ Важно"));
+    assert_eq!(found.effective_tags(), vec!["⭐ Важно", "🔥 Срочно"]);
+    assert_eq!(found.cached_size_bytes, Some(4096));
 
     // Find by file ID
-    let found_id = reg2.find_by_file_id(12345678, "0102030405060708090a0b0c0d0e0f10")
+    let found_id = reg2
+        .find_by_file_id(12345678, "0102030405060708090a0b0c0d0e0f10")
         .expect("Should find by file id");
     assert_eq!(found_id.path, sample_path);
 
     // Simulate folder rename
     let renamed_path = dir.path().join("MyProjectRenamed");
-    let updated = reg2.update_path_by_file_id(12345678, "0102030405060708090a0b0c0d0e0f10", renamed_path.clone());
+    let updated = reg2.update_path_by_file_id(
+        12345678,
+        "0102030405060708090a0b0c0d0e0f10",
+        renamed_path.clone(),
+    );
     assert!(updated, "Path should be updated by file id");
 
-    let found_renamed = reg2.find_by_path(&renamed_path).expect("Should find by renamed path");
-    assert_eq!(found_renamed.tag.as_deref(), Some("⭐ Важно"));
+    let found_renamed = reg2
+        .find_by_path(&renamed_path)
+        .expect("Should find by renamed path");
+    assert_eq!(found_renamed.effective_tags(), vec!["⭐ Важно", "🔥 Срочно"]);
+}
+
+#[test]
+fn test_registry_legacy_single_tag_migration() {
+    let dir = tempdir().expect("tempdir");
+    let reg_path = dir.path().join("registry.json");
+    let legacy_json = r#"{
+        "folders": [
+            {
+                "path": "C:\\Work\\Proj",
+                "tag": "📦 Архив",
+                "icon_path": null,
+                "color_hex": null,
+                "volume_serial": null,
+                "file_id": null,
+                "updated_at": 123
+            }
+        ]
+    }"#;
+    std::fs::write(&reg_path, legacy_json).unwrap();
+
+    let reg = FolderRegistry::load_from_path(reg_path);
+    assert_eq!(reg.all().len(), 1);
+    assert_eq!(reg.all()[0].effective_tags(), vec!["📦 Архив"]);
+    assert_eq!(reg.all()[0].cached_size_bytes, None);
 }
 
 #[test]

@@ -6,6 +6,7 @@ use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Threading::{
     CreateProcessW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
 };
+use windows::Win32::System::SystemServices::SFGAO_FOLDER;
 use windows::Win32::UI::Shell::{
     IEnumExplorerCommand, IExplorerCommand, IExplorerCommand_Impl, IShellItemArray,
     SIGDN_FILESYSPATH,
@@ -13,6 +14,44 @@ use windows::Win32::UI::Shell::{
 
 const ECS_ENABLED: u32 = 0;
 const ECF_DEFAULT: u32 = 0;
+
+enum SelectionKind {
+    FoldersOnly,
+    FilesOnly,
+    MixedOrUnknown,
+}
+
+fn classify_selection(psiitemarray: Option<&IShellItemArray>) -> SelectionKind {
+    let Some(items) = psiitemarray else {
+        return SelectionKind::FoldersOnly;
+    };
+    let Ok(count) = (unsafe { items.GetCount() }) else {
+        return SelectionKind::FoldersOnly;
+    };
+    if count == 0 {
+        return SelectionKind::FoldersOnly;
+    }
+
+    let mut has_dir = false;
+    let mut has_file = false;
+    for i in 0..count {
+        if let Ok(item) = unsafe { items.GetItemAt(i) } {
+            if let Ok(attrs) = unsafe { item.GetAttributes(SFGAO_FOLDER) } {
+                if (attrs.0 & SFGAO_FOLDER.0) != 0 {
+                    has_dir = true;
+                } else {
+                    has_file = true;
+                }
+            }
+        }
+    }
+
+    match (has_dir, has_file) {
+        (true, false) => SelectionKind::FoldersOnly,
+        (false, true) => SelectionKind::FilesOnly,
+        _ => SelectionKind::MixedOrUnknown,
+    }
+}
 
 #[implement(IExplorerCommand)]
 pub struct MainMenuCommand;
@@ -44,8 +83,13 @@ fn alloc_pwstr(s: &str) -> Result<PWSTR> {
 }
 
 impl IExplorerCommand_Impl for MainMenuCommand_Impl {
-    fn GetTitle(&self, _psiitemarray: Option<&IShellItemArray>) -> Result<PWSTR> {
-        alloc_pwstr("Настроить папку...")
+    fn GetTitle(&self, psiitemarray: Option<&IShellItemArray>) -> Result<PWSTR> {
+        let title = match classify_selection(psiitemarray) {
+            SelectionKind::FoldersOnly => "Настроить папку...",
+            SelectionKind::FilesOnly => "Настроить теги файла...",
+            SelectionKind::MixedOrUnknown => "Настроить теги...",
+        };
+        alloc_pwstr(title)
     }
 
     fn GetIcon(&self, _psiitemarray: Option<&IShellItemArray>) -> Result<PWSTR> {
@@ -55,8 +99,13 @@ impl IExplorerCommand_Impl for MainMenuCommand_Impl {
         alloc_pwstr("shell32.dll,3")
     }
 
-    fn GetToolTip(&self, _psiitemarray: Option<&IShellItemArray>) -> Result<PWSTR> {
-        alloc_pwstr("Изменить цвет и тег")
+    fn GetToolTip(&self, psiitemarray: Option<&IShellItemArray>) -> Result<PWSTR> {
+        let tip = match classify_selection(psiitemarray) {
+            SelectionKind::FoldersOnly => "Изменить цвет, иконку и теги папки",
+            SelectionKind::FilesOnly => "Назначить теги файлу",
+            SelectionKind::MixedOrUnknown => "Назначить теги выбранным объектам",
+        };
+        alloc_pwstr(tip)
     }
 
     fn GetCanonicalName(&self) -> Result<GUID> {

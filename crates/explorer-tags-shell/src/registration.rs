@@ -84,6 +84,12 @@ pub fn register_server(hmodule: HMODULE) -> HRESULT {
         "ExplorerCommandHandler",
         MENU_CLSID_STR,
     );
+    let _ = reg_set_string(
+        root,
+        "Software\\Classes\\*\\shell\\ExplorerTags",
+        "ExplorerCommandHandler",
+        MENU_CLSID_STR,
+    );
 
     let icon_val = if let Some(ico) = crate::menu_command::find_menu_icon_path() {
         ico.to_string_lossy().to_string()
@@ -93,6 +99,12 @@ pub fn register_server(hmodule: HMODULE) -> HRESULT {
     let _ = reg_set_string(
         root,
         "Software\\Classes\\Directory\\shell\\ExplorerTags",
+        "Icon",
+        &icon_val,
+    );
+    let _ = reg_set_string(
+        root,
+        "Software\\Classes\\*\\shell\\ExplorerTags",
         "Icon",
         &icon_val,
     );
@@ -110,6 +122,12 @@ pub fn register_server(hmodule: HMODULE) -> HRESULT {
         "",
         PROP_CLSID_STR,
     );
+
+    // 5. Подключаем свойство ExplorerTags.ProjectTag к панели подробностей папок
+    let full_details = "prop:System.ItemNameDisplay;ExplorerTags.ProjectTag;System.ItemDateModified;System.ItemType;System.Size";
+    let _ = reg_set_string(root, "Software\\Classes\\Directory", "FullDetails", full_details);
+    let _ = reg_set_string(root, "Software\\Classes\\Directory", "PreviewDetails", full_details);
+    let _ = reg_set_string(root, "Software\\Classes\\Folder", "FullDetails", full_details);
 
     S_OK
 }
@@ -136,6 +154,7 @@ pub fn unregister_server(hmodule: HMODULE) -> HRESULT {
     let _ = reg_delete_tree(root, &format!("Software\\Classes\\CLSID\\{MENU_CLSID_STR}"));
     let _ = reg_delete_tree(root, &format!("Software\\Classes\\CLSID\\{PROP_CLSID_STR}"));
     let _ = reg_delete_tree(root, "Software\\Classes\\Directory\\shell\\ExplorerTags");
+    let _ = reg_delete_tree(root, "Software\\Classes\\*\\shell\\ExplorerTags");
     let _ = reg_delete_tree(root, "Software\\Classes\\Directory\\shell\\ExplorerTagsMenu");
     let _ = reg_delete_tree(root, "Software\\Classes\\Directory\\PropertyHandler");
     let _ = reg_delete_tree(root, "Software\\Classes\\Folder\\PropertyHandler");
