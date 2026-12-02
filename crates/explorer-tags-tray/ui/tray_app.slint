@@ -311,6 +311,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> fx-folder-size-enabled: true;
     in-out property <int> fx-io-load: 0;
     in-out property <bool> fx-include-network: false;
+    in-out property <bool> fx-include-system: false;
     in-out property <bool> fx-mix-sort: false;
     in-out property <string> everything-status-text: "Проверка Everything...";
     in-out property <string> native-hooks-status-text: "Подготовка встроенных перехватов...";
@@ -992,6 +993,25 @@ export component SettingsWindow inherits Window {
                             dark-mode: dark-mode;
                             accent: accent-color;
                             toggled(val) => { fx-config-changed(); }
+                        }
+
+                        VerticalLayout {
+                            spacing: 4px;
+
+                            ToggleSwitch {
+                                text: "Считать системные папки (Windows, Program Files, ProgramData)";
+                                checked <=> fx-include-system;
+                                dark-mode: dark-mode;
+                                accent: accent-color;
+                                toggled(val) => { fx-config-changed(); }
+                            }
+
+                            Text {
+                                text: "Предупреждение: в системных каталогах (Windows, Program Files, ProgramData) сотни тысяч мелких файлов — первый анализ займёт больше времени, а защищённые подпапки ОС без прав администратора пропускаются, поэтому их размер может быть приближённым.";
+                                font-size: 11px;
+                                color: text-muted;
+                                wrap: word-wrap;
+                            }
                         }
 
                         HorizontalLayout {

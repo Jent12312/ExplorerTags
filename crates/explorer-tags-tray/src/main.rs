@@ -605,6 +605,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cfg.folder_size_enabled = ui.get_fx_folder_size_enabled();
                 cfg.io_load = IoLoadProfile::from_index(ui.get_fx_io_load());
                 cfg.skip_network_drives = !ui.get_fx_include_network();
+                cfg.skip_system_folders = !ui.get_fx_include_system();
                 cfg.mix_folders_when_sorting = ui.get_fx_mix_sort();
 
                 size_svc_fx.update_options(FolderSizeOptions {
@@ -794,6 +795,7 @@ fn sync_fx_to_settings_ui(ui: &SettingsWindow, cfg: &ExplorerFxConfig) {
     ui.set_fx_folder_size_enabled(cfg.folder_size_enabled);
     ui.set_fx_io_load(cfg.io_load.as_index());
     ui.set_fx_include_network(!cfg.skip_network_drives);
+    ui.set_fx_include_system(!cfg.skip_system_folders);
     ui.set_fx_mix_sort(cfg.mix_folders_when_sorting);
     ui.set_theme_mode(match cfg.theme_mode.as_str() {
         "dark" => 1,
