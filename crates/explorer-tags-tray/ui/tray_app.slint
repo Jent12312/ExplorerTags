@@ -35,7 +35,7 @@ component FluentButton inherits Rectangle {
     in property <bool> selected: false;
     in property <bool> enabled: true;
     in property <bool> dark-mode: true;
-    in property <color> accent: #0078d4;
+    in property <color> accent: #8b5cf6;
     callback clicked();
 
     border-radius: 6px;
@@ -87,7 +87,7 @@ component ToggleSwitch inherits HorizontalLayout {
     in property <string> text: "Опция";
     in-out property <bool> checked: false;
     in property <bool> dark-mode: true;
-    in property <color> accent: #0078d4;
+    in property <color> accent: #8b5cf6;
     callback toggled(bool);
 
     spacing: 12px;
@@ -135,7 +135,7 @@ component OpacitySlider inherits VerticalLayout {
     in property <int> minimum: 30;
     in property <int> maximum: 100;
     in property <bool> dark-mode: true;
-    in property <color> accent: #0078d4;
+    in property <color> accent: #8b5cf6;
     callback value-edited(int);
 
     spacing: 6px;
@@ -266,6 +266,7 @@ component OpacitySlider inherits VerticalLayout {
 // -------------------------------------------------------------
 export component SettingsWindow inherits Window {
     title: "Параметры ExplorerTags";
+    icon: @image-url("../../../assets/brand/logo-256.png");
     preferred-width: 780px;
     preferred-height: 580px;
     min-width: 640px;
@@ -273,7 +274,7 @@ export component SettingsWindow inherits Window {
     default-font-family: "Segoe UI Variable, Segoe UI, sans-serif";
 
     in-out property <bool> dark-mode: true;
-    in-out property <color> accent-color: #0078d4;
+    in-out property <color> accent-color: #8b5cf6;
     in-out property <int> theme-mode: 0; // 0: Системная, 1: Тёмная, 2: Светлая
 
     background: dark-mode ? #18181b : #f8fafc;
@@ -297,7 +298,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> quicklook-enabled: true;
     in-out property <string> new-tag-input: "";
     in-out property <string> new-tag-color-hex: "";
-    in-out property <string> test-color-hex: "3B82F6";
+    in-out property <string> test-color-hex: "8B5CF6";
     in property <image> test-icon-preview;
 
     // Вид Проводника и размер папок
@@ -337,36 +338,83 @@ export component SettingsWindow inherits Window {
         padding: 16px;
         spacing: 12px;
 
-        // Навигационные вкладки
+        // Верхняя панель: навигационные вкладки и бренд
         HorizontalLayout {
-            spacing: 6px;
-            alignment: start;
+            spacing: 12px;
+            alignment: space-between;
 
-            for tab[i] in ["Папки", "Теги", "Вид Проводника", "Настройки", "Палитра"] : Rectangle {
-                height: 32px;
-                border-radius: 6px;
-                background: active-tab == i ? (dark-mode ? #2b2b31 : #ffffff) : (touch-tab.has-hover ? (dark-mode ? #232328 : #e4e4e7) : transparent);
-                border-width: 1px;
-                border-color: active-tab == i ? border-card : transparent;
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
 
-                touch-tab := TouchArea {
-                    clicked => {
-                        active-tab = i;
-                        tab-changed(i);
+                for tab[i] in ["Папки", "Теги", "Вид Проводника", "Настройки", "Палитра"] : Rectangle {
+                    height: 32px;
+                    border-radius: 6px;
+                    background: active-tab == i ? (dark-mode ? #2b2b31 : #ffffff) : (touch-tab.has-hover ? (dark-mode ? #232328 : #e4e4e7) : transparent);
+                    border-width: 1px;
+                    border-color: active-tab == i ? border-card : transparent;
+
+                    touch-tab := TouchArea {
+                        clicked => {
+                            active-tab = i;
+                            tab-changed(i);
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        alignment: center;
+
+                        Text {
+                            text: tab;
+                            font-size: 13px;
+                            font-weight: active-tab == i ? 600 : 400;
+                            color: active-tab == i ? text-primary : text-muted;
+                            vertical-alignment: center;
+                        }
                     }
                 }
+            }
 
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: center;
 
-                    Text {
-                        text: tab;
-                        font-size: 13px;
-                        font-weight: active-tab == i ? 600 : 400;
-                        color: active-tab == i ? text-primary : text-muted;
-                        vertical-alignment: center;
+                Image {
+                    source: @image-url("../../../assets/brand/logo-64.png");
+                    width: 20px;
+                    height: 20px;
+                    image-fit: contain;
+                }
+
+                Text {
+                    text: "ExplorerTags";
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: text-primary;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    height: 20px;
+                    border-radius: 4px;
+                    background: transparent;
+                    border-width: 1px;
+                    border-color: border-card;
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        alignment: center;
+
+                        Text {
+                            text: "v2.0.1";
+                            font-size: 11px;
+                            font-weight: 500;
+                            color: text-muted;
+                            vertical-alignment: center;
+                        }
                     }
                 }
             }
@@ -1210,6 +1258,7 @@ export component SettingsWindow inherits Window {
 // -------------------------------------------------------------
 export component QuickLookWindow inherits Window {
     title: "ExplorerTags QuickLook";
+    icon: @image-url("../../../assets/brand/logo-256.png");
     no-frame: true;
     always-on-top: true;
     preferred-width: 760px;
@@ -1220,7 +1269,7 @@ export component QuickLookWindow inherits Window {
     default-font-family: "Segoe UI Variable, Segoe UI, sans-serif";
 
     in-out property <bool> dark-mode: true;
-    in-out property <color> accent-color: #0078d4;
+    in-out property <color> accent-color: #8b5cf6;
 
     property <color> ql-bg: dark-mode ? #141416 : #ffffff;
     property <color> ql-header: dark-mode ? #18181b : #f8fafc;

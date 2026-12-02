@@ -13,6 +13,23 @@ use windows::Win32::UI::Shell::PropertiesSystem::{
 const MENU_CLSID_STR: &str = "{A1B2C3D4-1111-4444-8888-E5F6A7B8C9D0}";
 const PROP_CLSID_STR: &str = "{A1B2C3D4-2222-4444-8888-E5F6A7B8C9D1}";
 
+/// Устаревшие статические shell-глаголы прошлых версий (v1.x / ранняя v2.0),
+/// указывавшие на %APPDATA%\ExplorerTags\ExplorerTagsUI.exe и вызывавшие
+/// ошибку «Приложение не найдено» при переезде в %LOCALAPPDATA%\Programs\ExplorerTags.
+const LEGACY_SHELL_VERB_KEYS: &[&str] = &[
+    "Software\\Classes\\Directory\\shell\\ExplorerTagsMenu",
+    "Software\\Classes\\Directory\\shell\\ExplorerTags\\command",
+    "Software\\Classes\\Folder\\shell\\ExplorerTags",
+    "Software\\Classes\\Folder\\shell\\ExplorerTagsMenu",
+    "Software\\Classes\\*\\shell\\ExplorerTags\\command",
+];
+
+fn cleanup_legacy_shell_verbs(root: HKEY) {
+    for key in LEGACY_SHELL_VERB_KEYS {
+        let _ = reg_delete_tree(root, key);
+    }
+}
+
 pub fn register_server(hmodule: HMODULE) -> HRESULT {
     let dll_path = match get_module_path(hmodule) {
         Some(p) => p,
@@ -74,9 +91,9 @@ pub fn register_server(hmodule: HMODULE) -> HRESULT {
     );
 
     // 3. Регистрируем пункт контекстного меню
-    // Очищаем устаревший ключ от v1.0, чтобы не было дубликатов
-    let _ = reg_delete_tree(root, "Software\\Classes\\Directory\\shell\\ExplorerTagsMenu");
-    let _ = reg_delete_tree(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, "Software\\Classes\\Directory\\shell\\ExplorerTagsMenu");
+    // Очищаем устаревшие статические ключи от прошлых версий, чтобы не было дубликатов и битых путей
+    cleanup_legacy_shell_verbs(root);
+    cleanup_legacy_shell_verbs(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE);
 
     let _ = reg_set_string(
         root,
@@ -91,11 +108,7 @@ pub fn register_server(hmodule: HMODULE) -> HRESULT {
         MENU_CLSID_STR,
     );
 
-    let icon_val = if let Some(ico) = crate::menu_command::find_menu_icon_path() {
-        ico.to_string_lossy().to_string()
-    } else {
-        "shell32.dll,3".to_string()
-    };
+    let icon_val = crate::menu_command::find_menu_icon_spec();
     let _ = reg_set_string(
         root,
         "Software\\Classes\\Directory\\shell\\ExplorerTags",
@@ -155,7 +168,7 @@ pub fn unregister_server(hmodule: HMODULE) -> HRESULT {
     let _ = reg_delete_tree(root, &format!("Software\\Classes\\CLSID\\{PROP_CLSID_STR}"));
     let _ = reg_delete_tree(root, "Software\\Classes\\Directory\\shell\\ExplorerTags");
     let _ = reg_delete_tree(root, "Software\\Classes\\*\\shell\\ExplorerTags");
-    let _ = reg_delete_tree(root, "Software\\Classes\\Directory\\shell\\ExplorerTagsMenu");
+    cleanup_legacy_shell_verbs(root);
     let _ = reg_delete_tree(root, "Software\\Classes\\Directory\\PropertyHandler");
     let _ = reg_delete_tree(root, "Software\\Classes\\Folder\\PropertyHandler");
 
@@ -251,5 +264,12 @@ mod tests {
         assert!(res.is_ok());
         let del = reg_delete_tree(HKEY_CURRENT_USER, test_key);
         assert!(del.is_ok());
+    }
+
+    #[test]
+    fn test_legacy_shell_verbs_include_folder_and_static_command() {
+        assert!(LEGACY_SHELL_VERB_KEYS.contains(&"Software\\Classes\\Folder\\shell\\ExplorerTags"));
+        assert!(LEGACY_SHELL_VERB_KEYS.contains(&"Software\\Classes\\Folder\\shell\\ExplorerTagsMenu"));
+        assert!(LEGACY_SHELL_VERB_KEYS.contains(&"Software\\Classes\\Directory\\shell\\ExplorerTags\\command"));
     }
 }

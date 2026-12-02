@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">ExplorerTags App Icon</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#19112E"/>
+      <stop offset="100%" stop-color="#0D0818"/>
+    </linearGradient>
+    <linearGradient id="tag" x1="132" y1="68" x2="232" y2="204" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC"/>
+      <stop offset="100%" stop-color="#9333EA"/>
+    </linearGradient>
+  </defs>
+  <!-- Obsidian rounded-square container with crisp shadow-violet edge -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)"/>
+  <rect x="11" y="11" width="234" height="234" rx="51" fill="none" stroke="#3B256B" stroke-width="6"/>
+  <!-- FoldTag mark scaled cleanly inside container (~72% footprint, optically centered) -->
+  <g transform="translate(30, 30) scale(0.765625)">
+    <path fill="#7C3AED" d="M 40 44 H 100 L 124 68 H 180 L 108 140 L 180 212 H 40 A 16 16 0 0 1 24 196 V 60 A 16 16 0 0 1 40 44 Z"/>
+    <path fill="url(#tag)" fill-rule="evenodd" d="M 204 68 H 216 A 16 16 0 0 1 232 84 V 168 L 196 204 L 132 140 Z M 198 103 A 15 15 0 1 0 198.01 103 Z"/>
+  </g>
+</svg>

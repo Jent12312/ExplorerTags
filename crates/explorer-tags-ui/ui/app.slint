@@ -27,7 +27,7 @@ component FluentButton inherits Rectangle {
     in property <bool> destructive: false;
     in property <bool> enabled: true;
     in property <bool> dark-mode: true;
-    in property <color> accent: #0078d4;
+    in property <color> accent: #8b5cf6;
     callback clicked();
 
     border-radius: 6px;
@@ -74,6 +74,7 @@ component FluentButton inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "ExplorerTags";
+    icon: @image-url("../../../assets/brand/logo-256.png");
     preferred-width: 700px;
     preferred-height: 590px;
     min-width: 540px;
@@ -81,7 +82,7 @@ export component AppWindow inherits Window {
     default-font-family: "Segoe UI Variable, Segoe UI, sans-serif";
 
     in-out property <bool> dark-mode: true;
-    in-out property <color> accent-color: #0078d4;
+    in-out property <color> accent-color: #8b5cf6;
 
     background: dark-mode ? #18181b : #f8fafc;
 
@@ -106,9 +107,9 @@ export component AppWindow inherits Window {
     in-out property <bool> has-selected-tags: false;
 
     in-out property <bool> show-custom-color: false;
-    in-out property <string> custom-color-hex: "3B82F6";
+    in-out property <string> custom-color-hex: "8B5CF6";
     in property <bool> custom-color-active: false;
-    in-out property <float> hue-val: 217.0;
+    in-out property <float> hue-val: 258.0;
     in-out property <float> lightness-val: 60.0;
 
     in-out property <bool> show-new-tag-dialog: false;
@@ -215,6 +216,26 @@ export component AppWindow inherits Window {
                             overflow: elide;
                         }
                     }
+                }
+            }
+
+            if has-selection : HorizontalLayout {
+                spacing: 6px;
+                alignment: center;
+
+                Image {
+                    source: @image-url("../../../assets/brand/logo-64.png");
+                    width: 18px;
+                    height: 18px;
+                    image-fit: contain;
+                }
+
+                Text {
+                    text: "ExplorerTags";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: text-muted;
+                    vertical-alignment: center;
                 }
             }
 

@@ -12,12 +12,12 @@
   <Identity
     Name="Atabek.ExplorerTags"
     Publisher="CN=Atabek"
-    Version="2.0.0.0" />
+    Version="2.0.1.0" />
 
   <Properties>
     <DisplayName>ExplorerTags</DisplayName>
     <PublisherDisplayName>Atabek</PublisherDisplayName>
-    <Logo>Icons\Blue 1 Folder.ico</Logo>
+    <Logo>assets\brand\explorertags.ico</Logo>
     <uap:SupportedUsers>multiple</uap:SupportedUsers>
   </Properties>
 
@@ -38,8 +38,8 @@
       <uap:VisualElements
         DisplayName="ExplorerTags"
         Description="Цветовая маркировка папок, теги, QuickLook и размеры папок в Проводнике"
-        Square150x150Logo="Icons\Blue 1 Folder.ico"
-        Square44x44Logo="Icons\Blue 1 Folder.ico"
+        Square150x150Logo="assets\brand\explorertags.ico"
+        Square44x44Logo="assets\brand\explorertags.ico"
         BackgroundColor="transparent"
         AppListEntry="none" />
       <Extensions>

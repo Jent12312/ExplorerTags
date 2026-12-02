@@ -1,6 +1,6 @@
 [package]
 name = "explorer-tags-tray"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 
 [[bin]]
@@ -43,3 +43,4 @@ windows = { version = "0.58", features = [
 
 [build-dependencies]
 slint-build = "1.18"
+winres = "0.1"

@@ -1,10 +1,23 @@
-# 🎨 ExplorerTags for Windows 10/11 (v2.0 Rust Edition)
+<p align="center">
+  <img src="assets/brand/readme-hero.png" alt="ExplorerTags — Native Windows 10 / 11 Explorer Extension in Rust" width="860" />
+</p>
 
-[![Rust](https://img.shields.io/badge/Language-Rust%202021-DEA584?style=flat-square&logo=rust)](https://www.rust-lang.org/)
-[![Slint UI](https://img.shields.io/badge/UI-Slint%20Fluent%20Design-0078D4?style=flat-square&logo=windows11)](https://slint.dev/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D7?style=flat-square&logo=windows)](https://microsoft.com/windows)
-[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Zero Runtime](https://img.shields.io/badge/Dependencies-Zero%20External%20Runtime-success?style=flat-square)]()
+<p align="center">
+  <a href="https://github.com/Jent12312/ExplorerTags/releases"><img src="https://img.shields.io/badge/Version-2.0.1-7C3AED?style=flat-square" alt="Version 2.0.1" /></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Language-Rust%202021-DEA584?style=flat-square&logo=rust" alt="Rust 2021" /></a>
+  <a href="https://slint.dev/"><img src="https://img.shields.io/badge/UI-Slint%20Fluent-8B5CF6?style=flat-square" alt="Slint UI" /></a>
+  <a href="https://microsoft.com/windows"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-6D28D9?style=flat-square&logo=windows" alt="Windows 10/11 x64" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=flat-square" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Dependencies-Zero%20Runtime-5B21B6?style=flat-square" alt="Zero External Runtime" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/Jent12312/ExplorerTags/releases/latest">Скачать установщик (Releases)</a>
+  &nbsp;/&nbsp;
+  <a href="CHANGELOG.md">Журнал изменений</a>
+  &nbsp;/&nbsp;
+  <a href="#сборка-из-исходников">Сборка из исходников</a>
+</p>
 
 **ExplorerTags** — нативное расширение для Проводника Windows на **Rust + Slint + MinHook**, которое объединяет цветную маркировку и мульти-теги для **папок** *(теги для отдельных файлов пока не работают)*, отображение размера папок прямо в родной колонке **«Размер»**, кастомизацию интерфейса Проводника и быстрый предпросмотр файлов по клавише **Пробел** (QuickLook).
 
@@ -14,9 +27,9 @@
 
 ---
 
-## ⚡ Ключевые возможности
+## Ключевые возможности
 
-### 🎨 1. Цвет папок и мульти-теги для папок
+### 1. Цвет папок и мульти-теги для папок
 > [!NOTE]
 > **Теги для файлов пока не работают:** функция назначения и отображения тегов для отдельных файлов временно не работает (экспериментальный задел). Стабильно поддерживаются теги, иконки и цветовая маркировка для **папок**.
 
@@ -30,19 +43,20 @@
   <img src="docs/screenshots/folder-customizer.png" alt="Окно настройки цвета и тегов папки ExplorerTagsUI" width="680" />
 </p>
 
-### 📊 2. Размер папок в родной колонке «Размер» (`System.Size`)
+### 2. Размер папок в родной колонке «Размер» (`System.Size`)
 * **Нативное отображение и единицы (`байт / КБ / МБ / ГБ / ТБ`):** Внутрипроцессные перехваты `windows.storage.dll` и `propsys.dll` (`PSFormatForDisplay` / `PSFormatForDisplayAlloc`) выводят размер папок в штатной колонке **«Размер»** и автоматически масштабируют единицы для файлов и папок вместо принудительных КБ.
 * **Правильная сортировка:** Папки корректно сортируются по своему размеру как внутри группы папок, так и в смешанном режиме вместе с файлами.
-* **Постоянный кэш и точечный пересчёт:**
-  * Посчитанные размеры сохраняются на диск (`%APPDATA%\ExplorerTags\folder_sizes.json`) и мгновенно загружаются после закрытия Проводника или перезагрузки ПК.
-  * Фоновый наблюдатель `ReadDirectoryChangesW` (без прав администратора) при изменении файла пересчитывает **только** затронутую папку и её закэшированных родителей.
-* **Гибридный движок и контроль нагрузки на диск:**
-  * Если запущен **Voidtools Everything**, размеры запрашиваются мгновенно через IPC (`< 1 мс`).
-  * Без Everything работает фоновый обход с выбором профиля нагрузки в настройках:
-    * **Тихий (по умолчанию, до ~10% диска):** 1 фоновый поток в режиме `THREAD_MODE_BACKGROUND_BEGIN` с адаптивными паузами между батчами — диск не нагружается (большие каталоги могут сканироваться до 30 минут, затем результат навсегда остаётся в кэше).
-    * **Средний (~35% диска)** и **Быстрый** — для ускоренного пересчёта при необходимости.
+* **Быстрый движок, bottom-up кэш и нулевой фоновый шторм:**
+  * При запущенном **Voidtools Everything** размеры запрашиваются мгновенно через IPC (`< 1 мс`).
+  * Без Everything используется нативный Win32-обход на базе `FindFirstFileExW` (`FIND_FIRST_EX_LARGE_FETCH`) с **bottom-up кэшированием подпапок** (до глубины 3) и двухконтурным планировщиком **Fast Lane / Deep Lane (LIFO)**.
+  * Посчитанные размеры сохраняются на диск (`%APPDATA%\ExplorerTags\folder_sizes.json`) и мгновенно подгружаются после перезагрузки ПК.
+  * Фоновый наблюдатель `ReadDirectoryChangesW` (без прав администратора) помечает изменённые узлы в памяти без лишней нагрузки на диск и пересчитывает только открытые пользователем папки.
+* **Контроль нагрузки на диск и фильтры:**
+  * **Тихий (по умолчанию, до ~10% диска):** фоновый поток `THREAD_MODE_BACKGROUND_BEGIN` с адаптивными паузами между батчами.
+  * **Средний (~35% диска)** и **Быстрый** — переключаются мгновенно прямо во время обхода.
+  * Тумблеры: смешанная сортировка папок с файлами, сетевые диски и **«Считать системные папки (Windows, Program Files, ProgramData)»** с предупреждением.
 
-### 🪟 3. Кастомизация Проводника (`ExplorerTags.dll` + контроллер окон)
+### 3. Кастомизация Проводника (`ExplorerTags.dll` + контроллер окон)
 Встроенный резолвер PDB-символов (`pe_symbols.rs` с кэшированием RVA в `%APPDATA%\ExplorerTags\symbol_offsets.json`) и `minhook` обеспечивают нативное изменение поведения Проводника без сторонних утилит:
 * **Зебра-строки в списке:** Чередующаяся мягкая подсветка строк в таблице/списке Проводника через `dui70.dll` (`DirectUI::Element::PaintBackground`).
 * **Окна Проводника:** Регулировка прозрачности активного и неактивного окна (30%–100%), режимы без рамок (`BorderlessFrame`, `FullBorderless` с перетаскиванием по `Alt + ЛКМ`), закрепление `Always on Top` и скрытие пунктирной рамки фокуса (`ItemsView`).
@@ -51,7 +65,7 @@
   <img src="docs/screenshots/tray-explorer-fx.png" alt="Вкладка «Вид Проводника» в параметрах ExplorerTags" width="740" />
 </p>
 
-### 🔍 4. Быстрый предпросмотр по клавише «Пробел» (QuickLook)
+### 4. Быстрый предпросмотр по клавише «Пробел» (QuickLook)
 * Мгновенное открытие предпросмотра для файлов и папок с защитой от облачных placeholder-ов OneDrive/iCloud.
 * Поддержка изображений (масштаб `100% / По окну`), кода с подсветкой и поиском по строкам (`Ctrl+F`, UTF-16 LE/BE, UTF-8, CP_ACP), документов `.docx` / `.xlsx` / `.pptx` / `.odt` / `.ods`, архивов, PDF и папок (с расчётом размера), с учётом мультимониторного DPI.
 
@@ -59,7 +73,7 @@
   <img src="docs/screenshots/quicklook-code.png" alt="Быстрый предпросмотр кода с подсветкой синтаксиса в QuickLook" width="740" />
 </p>
 
-### ⚙️ 5. Ассистент в системном трее (`explorer-tags-tray`)
+### 5. Ассистент в системном трее (`explorer-tags-tray`)
 * Список всех размеченных папок с фильтрацией по тегам, поиском и отображением размера.
 * Управление справочником тегов (и цветами по умолчанию), вкладка **«Вид Проводника»**, настройка профилей нагрузки, темы (`Как в Windows` / `Тёмная` / `Светлая`) и автозапуска.
 
@@ -69,13 +83,15 @@
 
 ---
 
-## 🏛️ Архитектура проекта
+## Архитектура проекта
 
 ```
 ExplorerTags/
+├── assets/
+│   └── brand/                   # Фирменный логотип, баннер и иконки (SVG, PNG, ICO)
 ├── crates/
 │   ├── explorer-tags-core/      # Ядро: desktop.ini, NTFS ADS (:ExplorerTags),
-│   │                            # NTFS File ID, кэш размеров и 10% I/O троттлинг,
+│   │                            # NTFS File ID, Win32 FindFirstFileExW + bottom-up кэш,
 │   │                            # IPC-брокер Named Pipe и резолвер PDB-символов
 │   ├── explorer-tags-shell/     # COM In-Process DLL и внутрипроцессные хуки Explorer:
 │   │                            # IExplorerCommand (папки и *), IPropertyStore,
@@ -83,14 +99,15 @@ ExplorerTags/
 │   ├── explorer-tags-ui/        # Нативный Slint GUI настройки тегов, цветов и иконок
 │   └── explorer-tags-tray/      # Фоновый агент трея: QuickLook, контроллер окон,
 │                                # инжектор ExplorerTags.dll и наблюдатель ReadDirectoryChangesW
+├── docs/screenshots/            # Скриншоты приложения
 ├── Icons/                       # Набор готовых иконок папок
 ├── res/                         # Схема свойств (PropertySchema.propdesc) и AppxManifest.xml
-└── installer.iss                # Скрипт Inno Setup для сборки установщика
+└── CHANGELOG.md                 # Журнал изменений по версиям
 ```
 
 ---
 
-## ⌨️ Горячие клавиши и управление
+## Горячие клавиши и управление
 
 | Действие | Где работает | Что происходит |
 |---|---|---|
@@ -105,13 +122,12 @@ ExplorerTags/
 
 ---
 
-## 🔨 Сборка из исходников
+## Сборка из исходников
 
 ### Требования
 * **ОС:** Windows 10 или Windows 11 (64-bit).
 * **Rust:** 1.80+ (target `x86_64-pc-windows-msvc`).
 * **Visual Studio Build Tools / MSVC C++**.
-* **Inno Setup 6 / 7** (опционально, для сборки `Setup.exe`).
 
 ### Команды сборки
 
@@ -129,16 +145,10 @@ cargo build --release --workspace
 * `ExplorerTagsUI.exe`
 * `explorer-tags-tray.exe`
 
-### Сборка установщика (Inno Setup 6 / 7)
-
-```powershell
-& "C:\Program Files\Inno Setup 7\ISCC.exe" installer.iss
-```
-
-Готовый установщик будет создан в `InstallerOutput\ExplorerTags_Setup_v2.0.exe`. При запуске он закроет старые процессы, скопирует файлы в `%APPDATA%\ExplorerTags\`, зарегистрирует COM DLL, добавит `explorer-tags-tray.exe` в автозагрузку, перезапустит Проводник и запустит ассистента в трее.
+Готовый установщик для Windows доступен на странице [GitHub Releases](https://github.com/Jent12312/ExplorerTags/releases).
 
 ---
 
-## 📄 Лицензия
+## Лицензия
 
 Проект распространяется под открытой лицензией [MIT](LICENSE).

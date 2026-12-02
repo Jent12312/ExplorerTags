@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "explorer-tags-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "image",
  "msvc-demangler",
@@ -1205,7 +1205,7 @@ dependencies = [
 
 [[package]]
 name = "explorer-tags-shell"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "explorer-tags-core",
  "minhook",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "explorer-tags-tray"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "explorer-tags-core",
  "image",
@@ -1229,12 +1229,13 @@ dependencies = [
  "slint",
  "slint-build",
  "windows 0.58.0",
+ "winres",
  "zip",
 ]
 
 [[package]]
 name = "explorer-tags-ui"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "explorer-tags-core",
  "image",

@@ -94,10 +94,8 @@ impl IExplorerCommand_Impl for MainMenuCommand_Impl {
     }
 
     fn GetIcon(&self, _psiitemarray: Option<&IShellItemArray>) -> Result<PWSTR> {
-        if let Some(ico) = find_menu_icon_path() {
-            return alloc_pwstr(&ico.to_string_lossy());
-        }
-        alloc_pwstr("shell32.dll,3")
+        let icon_spec = find_menu_icon_spec();
+        alloc_pwstr(&icon_spec)
     }
 
     fn GetToolTip(&self, psiitemarray: Option<&IShellItemArray>) -> Result<PWSTR> {
@@ -230,7 +228,9 @@ fn find_ui_executable() -> PathBuf {
     PathBuf::from("ExplorerTagsUI.exe")
 }
 
-pub fn find_menu_icon_path() -> Option<PathBuf> {
+/// Возвращает путь к фирменной иконке для пункта контекстного меню
+/// (`assets\brand\explorertags.ico` рядом с DLL или встроенный ресурс `ExplorerTags.dll,0`).
+pub fn find_menu_icon_spec() -> String {
     unsafe {
         let mut buf = [0u16; 1024];
         let len = GetModuleFileNameW(crate::get_hinstance(), &mut buf);
@@ -238,28 +238,26 @@ pub fn find_menu_icon_path() -> Option<PathBuf> {
             let dll_path = String::from_utf16_lossy(&buf[..len as usize]);
             let p = PathBuf::from(&dll_path);
             if let Some(parent) = p.parent() {
-                let ico_path = parent.join("Icons").join("Rust 1 Folder.ico");
-                if ico_path.is_file() {
-                    return Some(ico_path);
+                let brand_ico = parent.join("assets").join("brand").join("explorertags.ico");
+                if brand_ico.is_file() {
+                    return brand_ico.to_string_lossy().to_string();
                 }
             }
+            return format!("{dll_path},0");
         }
     }
 
-    if let Ok(app_data) = std::env::var("APPDATA") {
-        let ico_path = PathBuf::from(app_data)
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        let ico_path = PathBuf::from(local_app_data)
+            .join("Programs")
             .join("ExplorerTags")
-            .join("Icons")
-            .join("Rust 1 Folder.ico");
+            .join("assets")
+            .join("brand")
+            .join("explorertags.ico");
         if ico_path.is_file() {
-            return Some(ico_path);
+            return ico_path.to_string_lossy().to_string();
         }
     }
 
-    let dev_ico = PathBuf::from("B:\\ExplorerTags\\Icons\\Rust 1 Folder.ico");
-    if dev_ico.is_file() {
-        return Some(dev_ico);
-    }
-
-    None
+    "shell32.dll,3".to_string()
 }

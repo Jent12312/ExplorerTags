@@ -91,11 +91,10 @@ impl TrayIcon {
         }
         .map_err(|e| e.to_string())?;
 
-        let hicon = if let Some(path) = icon_path {
-            load_hicon_from_file(path).unwrap_or_else(|| unsafe { LoadIconW(None, IDI_APPLICATION).unwrap() })
-        } else {
-            unsafe { LoadIconW(None, IDI_APPLICATION).unwrap() }
-        };
+        let hicon = icon_path
+            .and_then(load_hicon_from_file)
+            .or_else(|| load_embedded_hicon(hinstance.into()))
+            .unwrap_or_else(|| unsafe { LoadIconW(None, IDI_APPLICATION).unwrap() });
 
         let mut tip = [0u16; 128];
         let tip_text: Vec<u16> = "ExplorerTags — Управление тегами\0".encode_utf16().collect();
@@ -235,6 +234,31 @@ fn load_hicon_from_file(path: &PathBuf) -> Option<HICON> {
             cx,
             cy,
             LR_LOADFROMFILE,
+        )
+    };
+
+    res.ok().map(|h| HICON(h.0))
+}
+
+fn load_embedded_hicon(hinstance: windows::Win32::Foundation::HINSTANCE) -> Option<HICON> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        LoadImageW, IMAGE_ICON, LR_DEFAULTCOLOR,
+    };
+
+    let cx = unsafe { GetSystemMetrics(SM_CXSMICON) };
+    let cy = unsafe { GetSystemMetrics(SM_CYSMICON) };
+
+    // Win32 MAKEINTRESOURCEW(1): встроенный ресурс иконки (winres), не указатель в память.
+    #[allow(clippy::manual_dangling_ptr)]
+    let icon_id = PCWSTR(1usize as *const u16);
+    let res = unsafe {
+        LoadImageW(
+            hinstance,
+            icon_id,
+            IMAGE_ICON,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR,
         )
     };
 

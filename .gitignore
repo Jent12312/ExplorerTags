@@ -1,14 +1,25 @@
 # Rust build artifacts
 target/
+*.pdb
+
+# Installer scripts, installer assets & build outputs
+InstallerOutput/
+installer.iss
+*.iss
+assets/installer/
+ExplorerTags_Setup_*.exe
+SHA256SUMS.txt
+
+# Local dev scripts, notes & internal planning docs
+scripts/deploy.ps1
+docs/superpowers/
+up.md
 
 # Local databases and runtime logs
 *.db
 *.db-wal
 *.db-shm
 *.log
-
-# Installer builds
-InstallerOutput/
 
 # IDE & OS caches
 .vs/
@@ -18,3 +29,4 @@ InstallerOutput/
 *.suo
 Thumbs.db
 Desktop.ini
+desktop.ini

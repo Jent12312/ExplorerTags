@@ -9,11 +9,15 @@ pub struct SystemTheme {
     pub accent_rgb: [u8; 3],
 }
 
+/// Фирменный акцент ExplorerTags (Solo Leveling Shadow Violet).
+pub const BRAND_ACCENT_DARK_RGB: [u8; 3] = [0x8B, 0x5C, 0xF6];
+pub const BRAND_ACCENT_LIGHT_RGB: [u8; 3] = [0x7C, 0x3A, 0xED];
+
 impl Default for SystemTheme {
     fn default() -> Self {
         Self {
             is_dark: true,
-            accent_rgb: [0x00, 0x78, 0xD4],
+            accent_rgb: BRAND_ACCENT_DARK_RGB,
         }
     }
 }
@@ -65,7 +69,7 @@ fn read_hkcu_dword(subkey: &str, value_name: &str) -> Option<u32> {
     }
 }
 
-/// Читает тему приложений Windows (`AppsUseLightTheme`) и акцентный цвет DWM.
+/// Читает тему приложений Windows (`AppsUseLightTheme`) и возвращает фирменный акцент ExplorerTags.
 pub fn detect_system_theme(override_mode: &str) -> SystemTheme {
     let is_dark = match override_mode {
         "dark" => true,
@@ -78,13 +82,11 @@ pub fn detect_system_theme(override_mode: &str) -> SystemTheme {
         .unwrap_or(true),
     };
 
-    let accent_rgb = read_hkcu_dword("Software\\Microsoft\\Windows\\DWM", "AccentColor")
-        .map(|abgr| [
-            (abgr & 0xFF) as u8,
-            ((abgr >> 8) & 0xFF) as u8,
-            ((abgr >> 16) & 0xFF) as u8,
-        ])
-        .unwrap_or([0x00, 0x78, 0xD4]);
+    let accent_rgb = if is_dark {
+        BRAND_ACCENT_DARK_RGB
+    } else {
+        BRAND_ACCENT_LIGHT_RGB
+    };
 
     SystemTheme {
         is_dark,
@@ -100,5 +102,16 @@ mod tests {
     fn test_theme_override_modes() {
         assert!(detect_system_theme("dark").is_dark);
         assert!(!detect_system_theme("light").is_dark);
+    }
+
+    #[test]
+    fn brand_theme_uses_solo_leveling_violet_accent() {
+        let dark = detect_system_theme("dark");
+        assert!(dark.is_dark);
+        assert_eq!(dark.accent_rgb, [0x8B, 0x5C, 0xF6]);
+
+        let light = detect_system_theme("light");
+        assert!(!light.is_dark);
+        assert_eq!(light.accent_rgb, [0x7C, 0x3A, 0xED]);
     }
 }

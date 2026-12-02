@@ -139,13 +139,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let icons_dir = find_icons_directory();
-    let tray_icon_file = icons_dir.join("Blue 1 Folder.ico");
-    let _tray_icon = match TrayIcon::new(if tray_icon_file.is_file() {
-        Some(&tray_icon_file)
-    } else {
-        None
-    }) {
+    let tray_icon_file = find_tray_icon_file();
+    let _tray_icon = match TrayIcon::new(tray_icon_file.as_ref()) {
         Ok(t) => {
             log_app("TrayIcon created successfully");
             Some(t)
@@ -885,6 +880,29 @@ fn normalize_color_hex(raw: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+fn find_tray_icon_file() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            let candidate = parent
+                .join("assets")
+                .join("brand")
+                .join("explorertags-tray.ico");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    let local = PathBuf::from("assets")
+        .join("brand")
+        .join("explorertags-tray.ico");
+    if local.is_file() {
+        return Some(local);
+    }
+
+    None
 }
 
 fn find_icons_directory() -> PathBuf {
