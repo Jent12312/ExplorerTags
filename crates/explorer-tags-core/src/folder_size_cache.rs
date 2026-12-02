@@ -44,7 +44,9 @@ fn default_version() -> u32 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CacheLookup {
     Hit(FolderSizeResult),
-    Stale,
+    /// Устаревшая запись: содержит последний известный размер (для показа без мерцания),
+    /// но требует фонового пересчёта при просмотре.
+    Stale(FolderSizeResult),
     Miss,
 }
 
@@ -118,16 +120,23 @@ impl FolderSizeCacheStore {
     /// Выполняет быструю проверку `mtime` каталога без обхода вложенных файлов.
     pub fn lookup(&mut self, path: &Path) -> CacheLookup {
         let key = normalize_folder_key(path);
-        if self.dirty_keys.contains(&key) {
-            return CacheLookup::Stale;
-        }
+        let is_dirty = self.dirty_keys.contains(&key);
 
         let Some(entry) = self.entries.get_mut(&key) else {
             return CacheLookup::Miss;
         };
 
-        if entry.partial {
-            return CacheLookup::Stale;
+        let cached_res = FolderSizeResult {
+            bytes: entry.bytes,
+            files_count: entry.files_count,
+            dirs_count: entry.dirs_count,
+            partial: false,
+            source: FolderSizeSource::Cache,
+        };
+
+        if entry.partial || is_dirty {
+            entry.last_accessed_unix_secs = now_unix_secs();
+            return CacheLookup::Stale(cached_res);
         }
 
         let Some(current_mtime) = read_dir_mtime_100ns(path) else {
@@ -138,17 +147,24 @@ impl FolderSizeCacheStore {
 
         if entry.dir_mtime_100ns != 0 && current_mtime != entry.dir_mtime_100ns {
             self.dirty_keys.insert(key);
-            return CacheLookup::Stale;
+            entry.last_accessed_unix_secs = now_unix_secs();
+            return CacheLookup::Stale(cached_res);
         }
 
         entry.last_accessed_unix_secs = now_unix_secs();
-        CacheLookup::Hit(FolderSizeResult {
-            bytes: entry.bytes,
-            files_count: entry.files_count,
-            dirs_count: entry.dirs_count,
-            partial: false,
-            source: FolderSizeSource::Cache,
-        })
+        CacheLookup::Hit(cached_res)
+    }
+
+    pub fn entry_files_count(&self, path: &Path) -> u64 {
+        let key = normalize_folder_key(path);
+        self.entries.get(&key).map(|e| e.files_count).unwrap_or(0)
+    }
+
+    /// Пакетное сохранение посчитанных папок (root + подпапки из одного прохода).
+    pub fn upsert_batch(&mut self, items: &[(PathBuf, FolderSizeResult)]) {
+        for (p, r) in items {
+            self.upsert(p, r);
+        }
     }
 
     /// Сохраняет посчитанный размер папки в кэш. Частичные результаты (`partial`) не закрепляются.
@@ -367,8 +383,8 @@ mod tests {
         assert!(norm_affected.contains(&normalize_folder_key(&root_a)));
         assert!(!norm_affected.contains(&normalize_folder_key(&root_b)));
 
-        assert_eq!(store.lookup(&sub_a), CacheLookup::Stale);
-        assert_eq!(store.lookup(&root_a), CacheLookup::Stale);
+        assert!(matches!(store.lookup(&sub_a), CacheLookup::Stale(r) if r.bytes == 100));
+        assert!(matches!(store.lookup(&root_a), CacheLookup::Stale(r) if r.bytes == 100));
         assert!(matches!(store.lookup(&root_b), CacheLookup::Hit(_)));
     }
 

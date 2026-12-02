@@ -359,14 +359,16 @@ fn query_cached_or_broker_size(path: &str) -> Option<u64> {
     ) {
         Some(BrokerResponse::FolderSize {
             found: true,
+            pending,
             result: Some(res),
-            ..
         }) => {
-            if let Ok(mut cache) = size_cache_lock().lock() {
-                if cache.len() > 512 {
-                    cache.clear();
+            if !pending {
+                if let Ok(mut cache) = size_cache_lock().lock() {
+                    if cache.len() > 512 {
+                        cache.clear();
+                    }
+                    cache.insert(key, (res.bytes, Instant::now()));
                 }
-                cache.insert(key, (res.bytes, Instant::now()));
             }
             Some(res.bytes)
         }

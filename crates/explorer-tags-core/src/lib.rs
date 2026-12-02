@@ -20,10 +20,10 @@ pub use desktop_ini::{
 };
 pub use file_id::{get_folder_file_id, resolve_folder_by_file_id};
 pub use folder_size::{
-    calculate_folder_size, calculate_folder_size_walk, format_size_human,
-    is_everything_ipc_available, is_network_path, is_system_folder, normalize_folder_key,
-    query_everything_folder_size, FolderSizeOptions, FolderSizeResult, FolderSizeSource,
-    IoLoadProfile,
+    calculate_folder_size, calculate_folder_size_walk, calculate_folder_size_walk_with_subfolders,
+    format_size_human, is_everything_ipc_available, is_network_path, is_system_folder,
+    normalize_folder_key, query_everything_folder_size, FolderSizeOptions, FolderSizeResult,
+    FolderSizeSource, FolderWalkOutcome, IoLoadProfile,
 };
 pub use folder_size_cache::{
     extract_local_drive_root, CacheLookup, CachedFolderSizeEntry, FolderSizeCacheStore,

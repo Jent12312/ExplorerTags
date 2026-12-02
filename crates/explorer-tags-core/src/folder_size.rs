@@ -1,15 +1,20 @@
 use std::collections::HashSet;
+use std::ffi::{c_void, OsString};
 use std::fs;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+use windows::Win32::Foundation::{HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Storage::FileSystem::{
+    FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW,
+    GetDriveTypeW, FIND_FIRST_EX_LARGE_FETCH, WIN32_FIND_DATAW,
+};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
@@ -80,6 +85,21 @@ impl IoLoadProfile {
             _ => IoLoadProfile::Low,
         }
     }
+
+    pub fn as_u8(self) -> u8 {
+        self.as_index() as u8
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        Self::from_index(v as i32)
+    }
+}
+
+/// Результат обхода каталога вместе с посчитанными в том же проходе подпапками (bottom-up).
+#[derive(Debug, Clone)]
+pub struct FolderWalkOutcome {
+    pub root: FolderSizeResult,
+    pub subfolders: Vec<(PathBuf, FolderSizeResult)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -503,13 +523,25 @@ struct BackgroundIoGuard {
 
 impl BackgroundIoGuard {
     fn enter(profile: IoLoadProfile) -> Self {
-        if matches!(profile, IoLoadProfile::High) {
-            return Self { active: false };
+        let mut guard = Self { active: false };
+        guard.sync(profile);
+        guard
+    }
+
+    fn sync(&mut self, profile: IoLoadProfile) {
+        let want_bg = !matches!(profile, IoLoadProfile::High);
+        if want_bg && !self.active {
+            // SAFETY: `GetCurrentThread()` возвращает псевдодескриптор текущего потока;
+            // перевод в `THREAD_MODE_BACKGROUND_BEGIN` снижает только его I/O и page приоритет.
+            let ok = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN).is_ok() };
+            self.active = ok;
+        } else if !want_bg && self.active {
+            // SAFETY: Возвращаем стандартный приоритет ввода-вывода текущего потока при переходе на High.
+            unsafe {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+            }
+            self.active = false;
         }
-        // SAFETY: `GetCurrentThread()` возвращает псевдодескриптор текущего потока;
-        // перевод в `THREAD_MODE_BACKGROUND_BEGIN` снижает только его I/O и page приоритет.
-        let ok = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN).is_ok() };
-        Self { active: ok }
     }
 }
 
@@ -524,11 +556,69 @@ impl Drop for BackgroundIoGuard {
     }
 }
 
-fn pace_io_batch(profile: IoLoadProfile, batch_started: &mut Instant, processed: &mut u32) {
+struct FindHandleGuard(HANDLE);
+
+impl Drop for FindHandleGuard {
+    fn drop(&mut self) {
+        if !self.0 .0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+            // SAFETY: `self.0` был открыт `FindFirstFileExW` в этом потоке.
+            unsafe {
+                let _ = FindClose(self.0);
+            }
+        }
+    }
+}
+
+fn to_extended_wildcard_utf16(dir: &Path) -> Vec<u16> {
+    let raw = dir.to_string_lossy();
+    let replaced = raw.replace('/', "\\");
+    let trimmed = replaced.trim_end_matches('\\');
+    let pattern = if let Some(unc) = trimmed.strip_prefix("\\\\?\\UNC\\") {
+        format!("\\\\?\\UNC\\{unc}\\*")
+    } else if let Some(ext) = trimmed.strip_prefix("\\\\?\\") {
+        format!("\\\\?\\{ext}\\*")
+    } else if let Some(unc) = trimmed.strip_prefix("\\\\") {
+        format!("\\\\?\\UNC\\{unc}\\*")
+    } else {
+        format!("\\\\?\\{trimmed}\\*")
+    };
+    pattern.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn is_dot_or_dotdot(name_buf: &[u16]) -> bool {
+    if name_buf.first().copied() != Some(b'.' as u16) {
+        return false;
+    }
+    match name_buf.get(1).copied() {
+        Some(0) | None => true,
+        Some(c) if c == b'.' as u16 => name_buf.get(2).copied().unwrap_or(0) == 0,
+        _ => false,
+    }
+}
+
+fn file_name_from_find_data(data: &WIN32_FIND_DATAW) -> OsString {
+    let len = data
+        .cFileName
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(data.cFileName.len());
+    OsString::from_wide(&data.cFileName[..len])
+}
+
+fn pace_io_batch(
+    profile: IoLoadProfile,
+    bg_guard: &mut BackgroundIoGuard,
+    batch_started: &mut Instant,
+    processed: &mut u32,
+) {
+    bg_guard.sync(profile);
     let (batch_limit, mult, min_ms, max_ms) = match profile {
-        IoLoadProfile::Low => (16u32, 9u32, 2u64, 45u64),
-        IoLoadProfile::Medium => (48u32, 2u32, 1u64, 15u64),
-        IoLoadProfile::High => return,
+        IoLoadProfile::Low => (32u32, 8u32, 2u64, 40u64),
+        IoLoadProfile::Medium => (64u32, 2u32, 1u64, 15u64),
+        IoLoadProfile::High => {
+            *processed = 0;
+            return;
+        }
     };
 
     *processed += 1;
@@ -545,12 +635,52 @@ fn pace_io_batch(profile: IoLoadProfile, batch_started: &mut Instant, processed:
     *batch_started = Instant::now();
 }
 
-/// Выполняет безопасный рекурсивный обход папки в пределах бюджета времени,
-/// пропуская симлинки/junctions, облачные placeholder-ы (OneDrive) и настроенные исключения,
-/// с регулировкой дисковой нагрузки (`IoLoadProfile`).
-pub fn calculate_folder_size_walk(path: &Path, opts: &FolderSizeOptions) -> FolderSizeResult {
-    let _bg_guard = BackgroundIoGuard::enter(opts.io_load);
-    let mut result = FolderSizeResult {
+struct DirFrame {
+    path: PathBuf,
+    depth: u32,
+    bytes: u64,
+    files_count: u64,
+    dirs_count: u64,
+    children: Vec<PathBuf>,
+    enumerated: bool,
+    partial: bool,
+}
+
+impl DirFrame {
+    fn new(path: PathBuf, depth: u32) -> Self {
+        Self {
+            path,
+            depth,
+            bytes: 0,
+            files_count: 0,
+            dirs_count: 0,
+            children: Vec::new(),
+            enumerated: false,
+            partial: false,
+        }
+    }
+}
+
+/// Выполняет быстрый безопасный обход каталога через `FindFirstFileExW` (`FindExInfoBasic` +
+/// `FIND_FIRST_EX_LARGE_FETCH`) с агрегацией подпапок снизу вверх (bottom-up),
+/// динамическим чтением профиля нагрузки `live_io_load`, опциональным лимитом записей
+/// (`entry_budget`) и флагом отмены (`cancel`).
+pub fn calculate_folder_size_walk_with_subfolders(
+    path: &Path,
+    opts: &FolderSizeOptions,
+    live_io_load: Option<&AtomicU8>,
+    cancel: Option<&AtomicBool>,
+    entry_budget: Option<u64>,
+    max_subfolder_depth: u32,
+) -> FolderWalkOutcome {
+    let read_profile = || -> IoLoadProfile {
+        live_io_load
+            .map(|a| IoLoadProfile::from_u8(a.load(Ordering::Relaxed)))
+            .unwrap_or(opts.io_load)
+    };
+
+    let mut bg_guard = BackgroundIoGuard::enter(read_profile());
+    let empty = FolderSizeResult {
         bytes: 0,
         files_count: 0,
         dirs_count: 0,
@@ -559,17 +689,29 @@ pub fn calculate_folder_size_walk(path: &Path, opts: &FolderSizeOptions) -> Fold
     };
 
     let Ok(root_meta) = fs::symlink_metadata(path) else {
-        return result;
+        return FolderWalkOutcome {
+            root: empty,
+            subfolders: Vec::new(),
+        };
     };
     let root_attrs = root_meta.file_attributes();
     if (root_attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 || has_skipped_attributes(root_attrs) {
-        return result;
+        return FolderWalkOutcome {
+            root: empty,
+            subfolders: Vec::new(),
+        };
     }
     if opts.skip_network && is_network_path(path) {
-        return result;
+        return FolderWalkOutcome {
+            root: empty,
+            subfolders: Vec::new(),
+        };
     }
     if opts.skip_system && is_system_folder(path) {
-        return result;
+        return FolderWalkOutcome {
+            root: empty,
+            subfolders: Vec::new(),
+        };
     }
 
     let deadline = if opts.time_budget_ms > 0 {
@@ -578,61 +720,192 @@ pub fn calculate_folder_size_walk(path: &Path, opts: &FolderSizeOptions) -> Fold
         None
     };
 
-    let mut stack: Vec<PathBuf> = vec![path.to_path_buf()];
+    let mut stack: Vec<DirFrame> = vec![DirFrame::new(path.to_path_buf(), 0)];
     let mut visited: HashSet<String> = HashSet::new();
+    visited.insert(normalize_win_path(path));
+
+    let mut subfolders: Vec<(PathBuf, FolderSizeResult)> = Vec::new();
     let mut batch_started = Instant::now();
     let mut batch_count = 0u32;
+    let mut total_entries_seen = 0u64;
+    let mut aborted = false;
 
-    while let Some(current_dir) = stack.pop() {
+    const MAX_CACHED_SUBFOLDERS: usize = 512;
+
+    while let Some(frame) = stack.last_mut() {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            aborted = true;
+            break;
+        }
         if let Some(dl) = deadline {
             if Instant::now() >= dl {
-                result.partial = true;
+                aborted = true;
+                break;
+            }
+        }
+        if let Some(limit) = entry_budget {
+            if total_entries_seen >= limit {
+                aborted = true;
                 break;
             }
         }
 
-        let norm = normalize_win_path(&current_dir);
-        if !visited.insert(norm) {
+        if !frame.enumerated {
+            frame.enumerated = true;
+            let pattern = to_extended_wildcard_utf16(&frame.path);
+            let mut find_data = WIN32_FIND_DATAW::default();
+            // SAFETY: `pattern` NUL-терминирован, `find_data` валиден, `FindExInfoBasic` совместим с `WIN32_FIND_DATAW`.
+            let handle = unsafe {
+                FindFirstFileExW(
+                    PCWSTR(pattern.as_ptr()),
+                    FindExInfoBasic,
+                    &mut find_data as *mut WIN32_FIND_DATAW as *mut c_void,
+                    FindExSearchNameMatch,
+                    None,
+                    FIND_FIRST_EX_LARGE_FETCH,
+                )
+            };
+
+            if let Ok(h) = handle {
+                if !h.0.is_null() && h != INVALID_HANDLE_VALUE {
+                    let _find_guard = FindHandleGuard(h);
+                    loop {
+                        total_entries_seen += 1;
+                        if (total_entries_seen & 0xF) == 0 {
+                            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                                aborted = true;
+                                break;
+                            }
+                            if let Some(dl) = deadline {
+                                if Instant::now() >= dl {
+                                    aborted = true;
+                                    break;
+                                }
+                            }
+                            if let Some(limit) = entry_budget {
+                                if total_entries_seen >= limit {
+                                    aborted = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        pace_io_batch(
+                            read_profile(),
+                            &mut bg_guard,
+                            &mut batch_started,
+                            &mut batch_count,
+                        );
+
+                        if !is_dot_or_dotdot(&find_data.cFileName) {
+                            let attrs = find_data.dwFileAttributes;
+                            if !has_skipped_attributes(attrs) {
+                                if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+                                    let child_name = file_name_from_find_data(&find_data);
+                                    let sub_path = frame.path.join(child_name);
+                                    if !(opts.skip_system && is_system_folder(&sub_path)) {
+                                        frame.dirs_count += 1;
+                                        frame.children.push(sub_path);
+                                    }
+                                } else {
+                                    let file_size = ((find_data.nFileSizeHigh as u64) << 32)
+                                        | (find_data.nFileSizeLow as u64);
+                                    frame.files_count += 1;
+                                    frame.bytes = frame.bytes.saturating_add(file_size);
+                                }
+                            }
+                        }
+
+                        // SAFETY: `h` открыт `FindFirstFileExW`, `find_data` валиден.
+                        if unsafe { FindNextFileW(h, &mut find_data) }.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if aborted {
+                break;
+            }
+            // Сохраняем естественный порядок обхода (как в Проводнике сверху вниз)
+            frame.children.reverse();
             continue;
         }
 
-        let Ok(entries) = fs::read_dir(&current_dir) else {
+        if let Some(child_path) = frame.children.pop() {
+            let child_depth = frame.depth + 1;
+            let norm = normalize_win_path(&child_path);
+            if visited.insert(norm) {
+                stack.push(DirFrame::new(child_path, child_depth));
+            }
             continue;
-        };
+        }
 
-        for entry in entries.flatten() {
-            if let Some(dl) = deadline {
-                if Instant::now() >= dl {
-                    result.partial = true;
-                    return result;
-                }
-            }
+        // Все подпапки текущего фрейма полностью посчитаны — сворачиваем результат снизу вверх
+        let finished = stack.pop().unwrap();
+        if !finished.partial
+            && finished.depth > 0
+            && finished.depth <= max_subfolder_depth
+            && (finished.depth == 1 || subfolders.len() < MAX_CACHED_SUBFOLDERS)
+        {
+            subfolders.push((
+                finished.path,
+                FolderSizeResult {
+                    bytes: finished.bytes,
+                    files_count: finished.files_count,
+                    dirs_count: finished.dirs_count,
+                    partial: false,
+                    source: FolderSizeSource::Walk,
+                },
+            ));
+        }
 
-            pace_io_batch(opts.io_load, &mut batch_started, &mut batch_count);
-
-            let Ok(meta) = entry.metadata() else {
-                continue;
+        if let Some(parent) = stack.last_mut() {
+            parent.bytes = parent.bytes.saturating_add(finished.bytes);
+            parent.files_count = parent.files_count.saturating_add(finished.files_count);
+            parent.dirs_count = parent.dirs_count.saturating_add(finished.dirs_count);
+            parent.partial |= finished.partial;
+        } else {
+            return FolderWalkOutcome {
+                root: FolderSizeResult {
+                    bytes: finished.bytes,
+                    files_count: finished.files_count,
+                    dirs_count: finished.dirs_count,
+                    partial: finished.partial,
+                    source: FolderSizeSource::Walk,
+                },
+                subfolders,
             };
-            let attrs = meta.file_attributes();
-            if has_skipped_attributes(attrs) {
-                continue;
-            }
-
-            if (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 {
-                let sub_path = entry.path();
-                if opts.skip_system && is_system_folder(&sub_path) {
-                    continue;
-                }
-                result.dirs_count += 1;
-                stack.push(sub_path);
-            } else {
-                result.files_count += 1;
-                result.bytes = result.bytes.saturating_add(meta.len());
-            }
         }
     }
 
-    result
+    // Если обход был прерван по бюджету/отмене, агрегируем то, что успели посчитать, с флагом `partial = true`
+    let mut partial_bytes = 0u64;
+    let mut partial_files = 0u64;
+    let mut partial_dirs = 0u64;
+    for f in stack {
+        partial_bytes = partial_bytes.saturating_add(f.bytes);
+        partial_files = partial_files.saturating_add(f.files_count);
+        partial_dirs = partial_dirs.saturating_add(f.dirs_count);
+    }
+
+    FolderWalkOutcome {
+        root: FolderSizeResult {
+            bytes: partial_bytes,
+            files_count: partial_files,
+            dirs_count: partial_dirs,
+            partial: true,
+            source: FolderSizeSource::Walk,
+        },
+        subfolders,
+    }
+}
+
+/// Выполняет безопасный рекурсивный обход папки в пределах бюджета времени,
+/// пропуская симлинки/junctions, облачные placeholder-ы (OneDrive) и настроенные исключения,
+/// с регулировкой дисковой нагрузки (`IoLoadProfile`).
+pub fn calculate_folder_size_walk(path: &Path, opts: &FolderSizeOptions) -> FolderSizeResult {
+    calculate_folder_size_walk_with_subfolders(path, opts, None, None, None, 0).root
 }
 
 /// Гибридный расчёт размера папки: сначала Everything IPC (если доступен), иначе безопасный обход.
@@ -709,6 +982,37 @@ mod tests {
         assert_eq!(res.dirs_count, 2);
         assert!(!res.partial);
         assert_eq!(res.source, FolderSizeSource::Walk);
+
+        let outcome = calculate_folder_size_walk_with_subfolders(
+            dir.path(),
+            &FolderSizeOptions {
+                skip_system: false,
+                skip_network: false,
+                time_budget_ms: 5000,
+                io_load: IoLoadProfile::High,
+            },
+            None,
+            None,
+            None,
+            2,
+        );
+        assert_eq!(outcome.root.bytes, 400);
+        assert!(!outcome.root.partial);
+        let sub_entry = outcome
+            .subfolders
+            .iter()
+            .find(|(p, _)| normalize_win_path(p) == normalize_win_path(&sub))
+            .expect("nested subfolder must be cached bottom-up");
+        assert_eq!(sub_entry.1.bytes, 300);
+        assert_eq!(sub_entry.1.files_count, 2);
+        assert_eq!(sub_entry.1.dirs_count, 1);
+
+        let deep_entry = outcome
+            .subfolders
+            .iter()
+            .find(|(p, _)| normalize_win_path(p) == normalize_win_path(&deep))
+            .expect("deep subfolder must be cached bottom-up");
+        assert_eq!(deep_entry.1.bytes, 50);
     }
 
     #[test]
