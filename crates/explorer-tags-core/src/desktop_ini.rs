@@ -196,46 +196,55 @@ pub fn decode_ini_bytes(bytes: &[u8]) -> String {
     // На Windows декодируем через системную ANSI кодовую страницу (CP_ACP, например CP1251)
     #[cfg(windows)]
     {
-        extern "system" {
-            fn MultiByteToWideChar(
-                CodePage: u32,
-                dwFlags: u32,
-                lpMultiByteStr: *const u8,
-                cbMultiByte: i32,
-                lpWideCharStr: *mut u16,
-                cchWideChar: i32,
-            ) -> i32;
-        }
         const CP_ACP: u32 = 0;
-        // SAFETY: Декодируем байтовый буфер через Win32 MultiByteToWideChar с валидной длиной.
-        unsafe {
-            let len = MultiByteToWideChar(
-                CP_ACP,
-                0,
-                bytes.as_ptr(),
-                bytes.len() as i32,
-                std::ptr::null_mut(),
-                0,
-            );
-            if len > 0 {
-                let mut wide = vec![0u16; len as usize];
-                let res = MultiByteToWideChar(
-                    CP_ACP,
-                    0,
-                    bytes.as_ptr(),
-                    bytes.len() as i32,
-                    wide.as_mut_ptr(),
-                    len,
-                );
-                if res > 0 {
-                    return String::from_utf16_lossy(&wide);
-                }
-            }
+        if let Some(decoded) = decode_ansi_with_codepage(bytes, CP_ACP) {
+            return decoded;
         }
     }
 
     // Резервный fallback
     bytes.iter().map(|&b| b as char).collect()
+}
+
+#[cfg(windows)]
+fn decode_ansi_with_codepage(bytes: &[u8], code_page: u32) -> Option<String> {
+    extern "system" {
+        fn MultiByteToWideChar(
+            CodePage: u32,
+            dwFlags: u32,
+            lpMultiByteStr: *const u8,
+            cbMultiByte: i32,
+            lpWideCharStr: *mut u16,
+            cchWideChar: i32,
+        ) -> i32;
+    }
+
+    // SAFETY: Декодируем байтовый буфер через Win32 MultiByteToWideChar с валидной длиной.
+    unsafe {
+        let len = MultiByteToWideChar(
+            code_page,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            std::ptr::null_mut(),
+            0,
+        );
+        if len > 0 {
+            let mut wide = vec![0u16; len as usize];
+            let res = MultiByteToWideChar(
+                code_page,
+                0,
+                bytes.as_ptr(),
+                bytes.len() as i32,
+                wide.as_mut_ptr(),
+                len,
+            );
+            if res > 0 {
+                return Some(String::from_utf16_lossy(&wide));
+            }
+        }
+    }
+    None
 }
 
 /// Записывает IniDocument в desktop.ini с атрибутами HIDDEN | SYSTEM и ставит READONLY на папку
@@ -587,10 +596,33 @@ mod tests {
             0xCF, 0xF0, 0xEE, 0xE3, 0xF0, 0xE0, 0xEC, 0xEC, 0xFB,
             b'\r', b'\n',
         ];
-        let decoded = decode_ini_bytes(&cp1251_bytes);
-        let doc = IniDocument::parse(&decoded);
-        let val = doc.get_value(".ShellClassInfo", "InfoTip").unwrap();
-        assert_eq!(val, "Программы");
+
+        // Детерминированная проверка CP1251 независимо от системной локали (на CI CP_ACP=1252)
+        #[cfg(windows)]
+        {
+            let decoded_1251 = decode_ansi_with_codepage(&cp1251_bytes, 1251).unwrap();
+            let doc_1251 = IniDocument::parse(&decoded_1251);
+            assert_eq!(
+                doc_1251.get_value(".ShellClassInfo", "InfoTip").map(String::as_str),
+                Some("Программы")
+            );
+
+            let decoded_acp = decode_ini_bytes(&cp1251_bytes);
+            assert_eq!(decoded_acp, decode_ansi_with_codepage(&cp1251_bytes, 0).unwrap());
+            let doc_acp = IniDocument::parse(&decoded_acp);
+            assert!(doc_acp.get_value(".ShellClassInfo", "InfoTip").is_some());
+        }
+
+        // Проверка UTF-16 LE BOM декодирования кириллицы в decode_ini_bytes
+        let mut utf16_bytes = vec![0xFF, 0xFE];
+        for unit in "[.ShellClassInfo]\r\nInfoTip=Программы\r\n".encode_utf16() {
+            utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        let doc_utf16 = IniDocument::parse(&decode_ini_bytes(&utf16_bytes));
+        assert_eq!(
+            doc_utf16.get_value(".ShellClassInfo", "InfoTip").map(String::as_str),
+            Some("Программы")
+        );
     }
 
     #[test]
