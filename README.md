@@ -22,6 +22,8 @@
   &nbsp;/&nbsp;
   <a href="https://github.com/Jent12312/ExplorerTags/discussions">Обсуждения (Discussions)</a>
   &nbsp;/&nbsp;
+  <a href="https://boosty.to/jents">Поддержать (Boosty)</a>
+  &nbsp;/&nbsp;
   <a href="#сборка-из-исходников">Сборка из исходников</a>
 </p>
 
@@ -152,6 +154,16 @@ cargo build --release --workspace
 * `explorer-tags-tray.exe`
 
 Готовый установщик для Windows доступен на странице [GitHub Releases](https://github.com/Jent12312/ExplorerTags/releases).
+
+---
+
+## Поддержать разработку
+
+Если ExplorerTags экономит вам время, вы можете поддержать развитие проекта:
+
+* **Boosty (карты РФ и зарубежные карты):** https://boosty.to/jents
+* **USDT (TRC-20):** `TPGK1k7qynFsgck4t8J3LYANtAiEeJMYoE`
+* **TON / USDT (TON):** `UQDaFAFwj2_4iEk9Vu7TL1cHSr4YaapMf3CKhm6Yn0OkM7It`
 
 ---
 

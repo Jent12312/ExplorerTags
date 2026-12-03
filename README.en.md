@@ -22,6 +22,8 @@
   &nbsp;/&nbsp;
   <a href="https://github.com/Jent12312/ExplorerTags/discussions">Discussions</a>
   &nbsp;/&nbsp;
+  <a href="https://boosty.to/jents">Support (Boosty)</a>
+  &nbsp;/&nbsp;
   <a href="#build-from-source">Build from Source</a>
 </p>
 
@@ -154,6 +156,16 @@ Compiled binaries are output to `target\release\`:
 * `explorer-tags-tray.exe`
 
 Pre-built Windows installers are available on [GitHub Releases](https://github.com/Jent12312/ExplorerTags/releases).
+
+---
+
+## Support Development
+
+If ExplorerTags saves you time, you can support the project:
+
+* **Boosty (cards):** https://boosty.to/jents
+* **USDT (TRC-20):** `TPGK1k7qynFsgck4t8J3LYANtAiEeJMYoE`
+* **TON / USDT (TON):** `UQDaFAFwj2_4iEk9Vu7TL1cHSr4YaapMf3CKhm6Yn0OkM7It`
 
 ---
 
