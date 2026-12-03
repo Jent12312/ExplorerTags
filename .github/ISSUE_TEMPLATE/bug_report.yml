@@ -1,0 +1,54 @@
+name: Сообщить об ошибке (Bug Report)
+description: Сообщить о сбое, баге в Проводнике, QuickLook или подсчёте размеров папок
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Спасибо, что помогаете сделать **ExplorerTags** стабильнее! Пожалуйста, заполните поля ниже.
+  - type: input
+    id: os_version
+    attributes:
+      label: Версия и сборка Windows
+      description: Например, Windows 11 24H2 (26100.xxx) или Windows 10 22H2
+      placeholder: "Windows 11 ..."
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: Версия ExplorerTags
+      placeholder: "v2.0.1"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Описание проблемы
+      description: Что именно пошло не так?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги для воспроизведения
+      placeholder: |
+        1. Открыть папку...
+        2. Нажать...
+        3. Увидеть ошибку...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи (если есть)
+      description: Приложите фрагмент `%APPDATA%\ExplorerTags\tray_debug.log` или `%APPDATA%\ExplorerTags\quicklook.log`
+      render: text
+    validations:
+      required: false
