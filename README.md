@@ -1,54 +1,73 @@
 <p align="center">
-  <img src="assets/brand/readme-hero.svg" alt="ExplorerVision — Native Windows 10 / 11 Explorer Extension in Rust" width="860" />
+  <img src="assets/brand/readme-hero.svg" alt="ExplorerVision — Native Windows 10 / 11 Explorer Extension in Rust" width="880" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/Jent12312/ExplorerTags/releases"><img src="https://img.shields.io/badge/Version-2.1.0-7C3AED?style=flat-square" alt="Version 2.1.0" /></a>
-  <a href="https://github.com/Jent12312/ExplorerTags/actions/workflows/ci.yml"><img src="https://github.com/Jent12312/ExplorerTags/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/Jent12312/ExplorerTags/releases"><img src="https://img.shields.io/github/downloads/Jent12312/ExplorerTags/total?style=flat-square&color=7C3AED&label=Downloads" alt="Downloads" /></a>
-  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Language-Rust%202021-DEA584?style=flat-square&logo=rust" alt="Rust 2021" /></a>
+  <a href="https://github.com/Jent12312/ExplorerVision/releases/latest"><img src="https://img.shields.io/github/v/release/Jent12312/ExplorerVision?style=flat-square&color=7C3AED&label=Version" alt="Version 2.1.0" /></a>
+  <a href="https://github.com/Jent12312/ExplorerVision/actions/workflows/ci.yml"><img src="https://github.com/Jent12312/ExplorerVision/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/Jent12312/ExplorerVision/releases"><img src="https://img.shields.io/github/downloads/Jent12312/ExplorerVision/total?style=flat-square&color=7C3AED&label=Downloads" alt="Downloads" /></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2021-DEA584?style=flat-square&logo=rust" alt="Rust 2021" /></a>
   <a href="https://slint.dev/"><img src="https://img.shields.io/badge/UI-Slint%20Fluent-8B5CF6?style=flat-square" alt="Slint UI" /></a>
-  <a href="https://microsoft.com/windows"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-6D28D9?style=flat-square&logo=windows" alt="Windows 10/11 x64" /></a>
+  <a href="https://microsoft.com/windows"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-6D28D9?style=flat-square" alt="Windows 10/11 x64" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3%20%2F%20Commercial-10B981?style=flat-square" alt="Dual License: GPLv3 / Commercial" /></a>
-  <img src="https://img.shields.io/badge/Dependencies-Zero%20Runtime-5B21B6?style=flat-square" alt="Zero External Runtime" />
+  <img src="https://img.shields.io/badge/Runtime-Zero%20Dependencies-5B21B6?style=flat-square" alt="Zero External Runtime" />
 </p>
 
 <p align="center">
-  <strong>English</strong> / <a href="README.ru.md">Русский</a>
-  &nbsp;/&nbsp;
-  <a href="https://github.com/Jent12312/ExplorerTags/releases/latest">Download Installer (Releases)</a>
-  &nbsp;/&nbsp;
+  <strong>English</strong>
+  &nbsp;·&nbsp;
+  <a href="README.ru.md">Русский</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/Jent12312/ExplorerVision/releases/latest">Download Installer (v2.1.0)</a>
+  &nbsp;·&nbsp;
   <a href="CHANGELOG.md">Changelog</a>
-  &nbsp;/&nbsp;
-  <a href="https://github.com/Jent12312/ExplorerTags/discussions">Discussions</a>
-  &nbsp;/&nbsp;
+  &nbsp;·&nbsp;
+  <a href="https://github.com/Jent12312/ExplorerVision/discussions">Discussions</a>
+  &nbsp;·&nbsp;
   <a href="https://boosty.to/jents">Support (Boosty)</a>
-  &nbsp;/&nbsp;
+  &nbsp;·&nbsp;
   <a href="#build-from-source">Build from Source</a>
 </p>
 
-**ExplorerVision** *(formerly **ExplorerTags**)* is a native Windows File Explorer extension written in **Rust + Slint + MinHook** that brings color coding and multi-tags for **both folders and individual files**, native folder sizes directly inside the **Size** column, Explorer UI customization, and an instant **Spacebar** QuickLook previewer with WebView2, 3D models, media playback, and pagination.
+**ExplorerVision** *(formerly **ExplorerTags**)* is a native Windows File Explorer extension written in **Rust + Slint + MinHook** that upgrades Windows 10 & 11 Explorer with **color-coded folders**, **native multi-tags for both folders and any file type**, **live folder sizes** directly inside the **Size** column, **Explorer UI customization**, and an instant **Spacebar QuickLook** previewer powered by WebView2, WebGL2 3D rendering, studio media playback, and pagination.
 
 > [!NOTE]
-> **Rebranding Notice (v2.1.0):** Starting with **v2.1.0**, **ExplorerTags** has been rebranded to **ExplorerVision** to reflect its expanded scope beyond tags (QuickLook WebView2/3D/media preview, native folder sizes, and Explorer UI customization). To ensure seamless in-place upgrades from v2.0.0 without breaking existing user data or shell integrations, internal crate names, binaries (`ExplorerTags.dll`, `ExplorerTagsUI.exe`, `explorer-tags-tray.exe`), registry keys, `%APPDATA%\ExplorerTags`, and the GitHub repository URL (`Jent12312/ExplorerTags`) remain unchanged.
+> **Rebranding Notice (v2.1.0):** Starting with **v2.1.0**, **ExplorerTags** has been rebranded to **ExplorerVision** (`Jent12312/ExplorerVision`) to reflect its expanded scope beyond tags. To guarantee seamless in-place upgrades from v2.0.0 without losing user data or breaking shell integrations, internal crate names, binaries (`ExplorerTags.dll`, `ExplorerTagsUI.exe`, `explorer-tags-tray.exe`), registry keys, and `%APPDATA%\ExplorerTags` remain unchanged.
 
-Full release history is available in [CHANGELOG.md](CHANGELOG.md).
+---
+
+## At a Glance
+
+| Pillar | What It Adds to Windows Explorer |
+|---|---|
+| **File & Folder Tags + Colors** | Multi-tags for any file (NTFS ADS) and folder (`desktop.ini`), native **Tags** (`System.Keywords`) & **Project Tag** columns, grouping, sorting, and an 8-layer `.ico` Folder Color Studio |
+| **Native Folder Sizes** | Real folder sizes inside the native **Size** column (`bytes / KB / MB / GB / TB`), `< 1 ms` Everything IPC or native Win32 walker with bottom-up cache |
+| **Explorer FX** | Zebra-striped list rows (`dui70.dll`), per-window active/inactive opacity, borderless modes (`Alt + Left-Click` drag), `Always on Top`, and focus-rect removal |
+| **Spacebar QuickLook** | Instant preview with embedded WebView2, syntax-highlighted code, Markdown, sortable CSV/TSV/XLSX tables, clean PDF, offline 3D (`.obj`/`.stl`/`.glb`), studio media player, and RAW/HEIC/SVG |
 
 <p align="center">
-  <img src="docs/screenshots/explorer-folder-sizes.png" alt="Windows Explorer with colored folders, tag grouping, folder sizes, and window transparency" width="820" />
+  <img src="docs/screenshots/explorer-folder-sizes.png" alt="Windows Explorer with colored folders, tag grouping, folder sizes, and window transparency" width="840" />
 </p>
+
+---
+
+## Installation & Upgrade
+
+1. Download **`ExplorerVision_Setup_v2.1.0.exe`** from [GitHub Releases](https://github.com/Jent12312/ExplorerVision/releases/latest).
+2. Run the installer — **no administrator rights required** (installs per-user into `%LOCALAPPDATA%\Programs\ExplorerTags`, data stored in `%APPDATA%\ExplorerTags`).
+3. Keep **"Show the Tags column in previously opened folders"** checked if you want Explorer to display the **Tags** column immediately across existing folders.
+4. Upgrading from **ExplorerTags v2.0.0** is completely automatic and preserves all your tags, custom icons, and settings.
 
 ---
 
 ## Key Features
 
 ### 1. Native Tags for Files & Folders + Folder Color Studio
-* **Native File & Folder Tagging:**
-  * **Folders:** Right-click any folder in File Explorer and choose **«Настроить папку...»** (Customize folder) to set colors, icons, and multi-tags (`desktop.ini` UTF-16 LE + `%APPDATA%\ExplorerTags\registry.json`).
-  * **Any File Type:** Right-click any file to assign tags stored safely in **NTFS Alternate Data Streams** (`<file>:ExplorerTags`) with backup sync in `registry.json` — **zero modification to file bytes or checksums**.
-  * **Native Explorer Integration:** Displays tags in **Project Tag** (`ExplorerTags.ProjectTag`) and **Tags** (`System.Keywords`) columns with grouping, sorting, Details pane (`PreviewDetails` / `FullDetails`), and `InfoTip` tooltips. Seamlessly merges with existing file metadata (`.jpg`, `.docx`, `.mp4`, etc.) without duplicates.
-  * **Tags Column Enabled by Default:** Installing or registering `ExplorerTags.dll` configures Explorer's standard folder templates (`Generic`, `Documents`, `Downloads`, `Pictures`, `Music`, `Videos`, etc.) to show the **Tags** column right after **Size** (cleanly reverted on uninstall).
-* **Multi-Tags & Default Colors:** Assign multiple tags per item; selecting a tag automatically applies its bound default color to folders.
+* **Any File Type (NTFS Alternate Data Streams):** Right-click any file and assign tags stored safely in `<file>:ExplorerTags` with backup sync in `%APPDATA%\ExplorerTags\registry.json` — **zero modification to file bytes or checksums**.
+* **Folders (`desktop.ini` + Icon Studio):** Right-click any folder and choose **«Настроить папку...»** (Customize folder) to set colors, icons, and multi-tags.
+* **Native Explorer Integration:** Displays tags in **Project Tag** (`ExplorerTags.ProjectTag`) and **Tags** (`System.Keywords`) columns with grouping, sorting, Details pane (`PreviewDetails` / `FullDetails`), and `InfoTip` tooltips. Merges cleanly with embedded file metadata (`.jpg`, `.docx`, `.mp4`, etc.) without duplicates.
+* **Tags Column Enabled by Default:** Registering `ExplorerTags.dll` configures Explorer's standard folder templates (`Generic`, `Documents`, `Downloads`, `Pictures`, `Music`, `Videos`, `StorageProvider*`, `LibraryFolder`) to show `System.Keywords` right after **Size** (cleanly reverted on uninstall).
+* **Multi-Tags & Default Colors:** Assign multiple tags per item; picking a tag automatically applies its bound default color to folders.
 * **Folder Color Studio (RGB / HSL / ChooseColorW):** Generates 8-layer `.ico` files (16×16 – 256×256) in memory, with 24 presets and a built-in icon gallery.
 * **Rename & Move Protection (NTFS File ID):** Tracks 128-bit `FILE_ID_128` so tag bindings survive folder renames and moves.
 
@@ -79,13 +98,20 @@ An embedded PDB symbol resolver (`pe_symbols.rs` with cached RVAs in `%APPDATA%\
 </p>
 
 ### 4. Spacebar QuickLook Preview (WebView2 + Native Decoders)
-* **Instant Preview & Tag Badge:** Press **Space** on any file or folder (with cloud placeholder protection for OneDrive/iCloud). Displays an outlined tag badge in the header.
-* **Embedded Edge WebView2 Host:** Lazy STA initialization with automatic `msedgewebview2.exe` unload after 180s idle and seamless Slint fallback if WebView2 Runtime is unavailable.
-* **Rich Document, Table, Code & 3D Previews:**
-  * GitHub-styled Markdown, selectable syntax-highlighted code, sortable/copyable **CSV / TSV / XLSX** tables, clean Chromium PDF (toolbar hidden), and an **offline WebGL2 3D viewer** for `.obj`, `.stl`, and `.glb`.
-  * **Pagination:** Large text/code files (500 lines/page) and tables (200 rows/page) with a page switcher in the QuickLook header.
-  * **Studio Media Player:** Autoplay, `−5s / +5s` seek, scrubber, saved volume, `0.5x–2x` speed, repeat, and fullscreen.
-  * **Extended Formats & Caching:** HEIC, HEIF, AVIF, TIFF, JXR, DDS, and RAW (`.dng`, `.cr2`, `.nef`, `.arw`, `.orf`, `.rw2`) via Windows WIC, crisp `.svg` via `resvg`, `.docx` / `.pptx` / `.odt` / `.ods`, `.zip` (with CP866/OEM Cyrillic filename decoding), folders (with size calculation), async STA worker, and LRU preview cache.
+Press **Space** on any file or folder in Explorer or on the Desktop (with cloud placeholder protection for OneDrive/iCloud). The header shows an outlined tag badge and page switcher.
+
+| Category | Supported Formats & Capabilities |
+|---|---|
+| **Code & Text** | Selectable syntax-highlighted code via WebView2, line search (`Ctrl+F`), UTF-16 LE/BE, UTF-8, CP_ACP, **500 lines/page pagination** |
+| **Markdown** | GitHub-styled Markdown rendering with strict CSP and local asset map |
+| **Tables** | **CSV / TSV / XLSX** with auto-detected delimiters, sortable & copyable WebView2 grid, **200 rows/page pagination** |
+| **PDF** | Native Chromium PDF inside WebView2 with hidden top toolbar (`#toolbar=0&navpanes=0&view=FitH`) |
+| **3D Models** | Offline **WebGL2 3D viewer** for `.obj`, `.stl`, and `.glb` |
+| **Audio & Video** | Custom studio media player with autoplay, `−5s / +5s` seek, scrubber, saved volume, `0.5x–2x` speed, repeat, and fullscreen |
+| **Images & RAW** | Standard formats (`100% / Fit`), **SVG** via `resvg`, **HEIC, HEIF, AVIF, TIFF, JXR, DDS**, and **RAW** (`.dng`, `.cr2`, `.nef`, `.arw`, `.orf`, `.rw2`) via Windows WIC |
+| **Office & Archives** | `.docx` / `.doc`, `.pptx` / `.ppt` (instant text view), `.odt` / `.ods`, `.zip` (with CP866/OEM Cyrillic filename decoding), and folders (live size calculation) |
+
+* **Zero Idle Bloat:** Lazy STA WebView2 initialization automatically unloads `msedgewebview2.exe` after 180s idle, with seamless Slint fallback if WebView2 Runtime is unavailable, backed by an async STA worker and LRU preview cache.
 
 <p align="center">
   <img src="docs/screenshots/quicklook-code.png" alt="QuickLook code preview with syntax highlighting" width="740" />
@@ -98,30 +124,6 @@ An embedded PDB symbol resolver (`pe_symbols.rs` with cached RVAs in `%APPDATA%\
 <p align="center">
   <img src="docs/screenshots/tray-folders.png" alt="ExplorerVision system tray assistant — tagged items list" width="740" />
 </p>
-
----
-
-## Project Architecture
-
-```
-ExplorerTags/
-├── assets/
-│   └── brand/                   # Brand logo, hero banner, and icons (SVG, PNG, ICO)
-├── crates/
-│   ├── explorer-tags-core/      # Core: desktop.ini, NTFS ADS (:ExplorerTags),
-│   │                            # NTFS File ID, Win32 FindFirstFileExW + bottom-up cache,
-│   │                            # Named Pipe IPC broker & PDB symbol resolver
-│   ├── explorer-tags-shell/     # COM In-Process DLL & Explorer hooks:
-│   │                            # IExplorerCommand (folders & *), IPropertyStore,
-│   │                            # MinHook for System.Size, sorting, FolderTypes & DUI70
-│   ├── explorer-tags-ui/        # Native Slint GUI for folder/file tags, colors & icons
-│   └── explorer-tags-tray/      # Tray agent: QuickLook (WebView2 + WIC + resvg),
-│                                # window FX, DLL injector & ReadDirectoryChangesW watcher
-├── docs/screenshots/            # Application screenshots
-├── Icons/                       # Built-in folder icon pack
-├── res/                         # PropertySchema.propdesc & AppxManifest.xml
-└── CHANGELOG.md                 # Version changelog
-```
 
 ---
 
@@ -140,6 +142,30 @@ ExplorerTags/
 
 ---
 
+## Project Architecture
+
+```
+ExplorerVision/
+├── assets/
+│   └── brand/                   # Brand logo, hero banner (SVG), and icons (PNG, ICO)
+├── crates/
+│   ├── explorer-tags-core/      # Core: desktop.ini, NTFS ADS (:ExplorerTags),
+│   │                            # NTFS File ID, Win32 FindFirstFileExW + bottom-up cache,
+│   │                            # Named Pipe IPC broker & PDB symbol resolver
+│   ├── explorer-tags-shell/     # COM In-Process DLL & Explorer hooks:
+│   │                            # IExplorerCommand (folders & *), IPropertyStore,
+│   │                            # MinHook for System.Size, sorting, FolderTypes & DUI70
+│   ├── explorer-tags-ui/        # Native Slint GUI for folder/file tags, colors & icons
+│   └── explorer-tags-tray/      # Tray agent: QuickLook (WebView2 + WIC + resvg),
+│                                # window FX, DLL injector & ReadDirectoryChangesW watcher
+├── docs/screenshots/            # Application screenshots
+├── Icons/                       # Built-in folder icon pack
+├── res/                         # PropertySchema.propdesc & AppxManifest.xml
+└── CHANGELOG.md                 # Version changelog
+```
+
+---
+
 ## Build from Source
 
 ### Requirements
@@ -150,8 +176,8 @@ ExplorerTags/
 ### Commands
 
 ```powershell
-git clone https://github.com/Jent12312/ExplorerTags.git
-cd ExplorerTags
+git clone https://github.com/Jent12312/ExplorerVision.git
+cd ExplorerVision
 
 cargo test --workspace
 cargo clippy --workspace --all-targets
@@ -162,8 +188,6 @@ Compiled binaries are output to `target\release\`:
 * `ExplorerTags.dll` (register via `regsvr32 /s ExplorerTags.dll`)
 * `ExplorerTagsUI.exe`
 * `explorer-tags-tray.exe`
-
-Pre-built Windows installers are available on [GitHub Releases](https://github.com/Jent12312/ExplorerTags/releases).
 
 ---
 

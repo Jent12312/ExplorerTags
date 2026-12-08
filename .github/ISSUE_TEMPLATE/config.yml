@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Скачать актуальный релиз
-    url: https://github.com/Jent12312/ExplorerTags/releases/latest
+    url: https://github.com/Jent12312/ExplorerVision/releases/latest
     about: Проверить, не исправлена ли проблема в последней версии установщика
   - name: Журнал изменений (CHANGELOG)
-    url: https://github.com/Jent12312/ExplorerTags/blob/main/CHANGELOG.md
+    url: https://github.com/Jent12312/ExplorerVision/blob/main/CHANGELOG.md
     about: Посмотреть список изменений и известных ограничений
