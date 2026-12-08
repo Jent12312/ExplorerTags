@@ -114,7 +114,28 @@ Press **Space** on any file or folder in Explorer or on the Desktop (with cloud 
 * **Zero Idle Bloat:** Lazy STA WebView2 initialization automatically unloads `msedgewebview2.exe` after 180s idle, with seamless Slint fallback if WebView2 Runtime is unavailable, backed by an async STA worker and LRU preview cache.
 
 <p align="center">
-  <img src="docs/screenshots/quicklook-code.png" alt="QuickLook code preview with syntax highlighting" width="740" />
+  <table>
+    <tr>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/quicklook-code.png" alt="QuickLook WebView2 syntax-highlighted code preview with tag badge" width="420" /><br />
+        <sub><strong>Code Preview</strong> — Selectable syntax highlighting &amp; tag badge</sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/quicklook-3d.png" alt="QuickLook offline WebGL2 3D viewer for OBJ, STL, and GLB" width="420" /><br />
+        <sub><strong>Offline WebGL2 3D Viewer</strong> — <code>.obj</code>, <code>.stl</code>, <code>.glb</code></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/quicklook-table.png" alt="QuickLook sortable and copyable CSV/TSV/XLSX table preview" width="420" /><br />
+        <sub><strong>Sortable Tables</strong> — CSV / TSV / XLSX with click-to-copy</sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/quicklook-markdown.png" alt="QuickLook GitHub-styled Markdown preview" width="420" /><br />
+        <sub><strong>GitHub-Styled Markdown</strong> — Preview &amp; source toggle</sub>
+      </td>
+    </tr>
+  </table>
 </p>
 
 ### 5. System Tray Assistant (`explorer-tags-tray`)

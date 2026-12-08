@@ -114,7 +114,28 @@
 * **Без лишней нагрузки в простое:** Ленивая STA-инициализация WebView2 автоматически выгружает `msedgewebview2.exe` через 180 сек простоя; при отсутствии WebView2 Runtime выполняется откат на Slint-рендер. Внутри — асинхронный STA-воркер и LRU-кэш превью.
 
 <p align="center">
-  <img src="docs/screenshots/quicklook-code.png" alt="Быстрый предпросмотр кода с подсветкой синтаксиса в QuickLook" width="740" />
+  <table>
+    <tr>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/quicklook-code.png" alt="QuickLook WebView2 — подсветка синтаксиса кода и бейдж тегов" width="420" /><br />
+        <sub><strong>Просмотр кода</strong> — выделяемая подсветка синтаксиса и бейдж тегов</sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/quicklook-3d.png" alt="QuickLook — офлайн WebGL2 3D-вьюер для OBJ, STL и GLB" width="420" /><br />
+        <sub><strong>Офлайн WebGL2 3D-вьюер</strong> — <code>.obj</code>, <code>.stl</code>, <code>.glb</code></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/quicklook-table.png" alt="QuickLook — сортируемые и копируемые таблицы CSV/TSV/XLSX" width="420" /><br />
+        <sub><strong>Сортируемые таблицы</strong> — CSV / TSV / XLSX с копированием по клику</sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/quicklook-markdown.png" alt="QuickLook — GitHub-стилизация Markdown" width="420" /><br />
+        <sub><strong>Markdown в стиле GitHub</strong> — переключение Превью / Код</sub>
+      </td>
+    </tr>
+  </table>
 </p>
 
 ### 5. Ассистент в системном трее (`explorer-tags-tray`)
