@@ -1,30 +1,39 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once, RwLock};
 use std::time::{Duration, Instant};
 
-use explorer_tags_core::guids::{PKEY_EXPLORER_TAGS_PROJECT_TAG, PKEY_KEYWORDS};
 use explorer_tags_core::{
     ensure_storage_symbols_resolved, extract_pe_rsds, load_cached_storage_offsets,
-    send_broker_request, system_windows_storage_path, BrokerRequest, BrokerResponse,
-    ExplorerFxSnapshot, StorageSymbolOffsets,
+    merge_tag_lists, parse_tag_list, read_file_tags_fast, read_item_tags, send_broker_request,
+    system_windows_storage_path, BrokerRequest, BrokerResponse, ExplorerFxSnapshot,
+    StorageSymbolOffsets,
 };
 use minhook::MinHook;
-use windows::core::{w, Interface, IUnknown, HRESULT};
+use windows::core::{w, Interface, IUnknown, GUID, HRESULT, PCWSTR, PWSTR, VARIANT};
 use windows::Win32::Foundation::{SysAllocString, S_OK};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::{
     GetModuleFileNameW, GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
-use windows::Win32::System::Variant::VariantClear;
+use windows::Win32::System::Variant::{
+    InitVariantFromStringArray, VariantClear, VariantToStringAlloc, VariantToStringArrayAlloc,
+};
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
+use windows::Win32::UI::Shell::PropertiesSystem::{
+    IPropertyStore, IPropertyStoreFactory, PROPERTYKEY,
+};
 use windows::Win32::UI::Shell::{
     IShellFolder, IShellFolder2, SHGetIDListFromObject, SHGetPathFromIDListEx, StrRetToBufW,
     GPFIDL_DEFAULT, SHGDN_FORPARSING,
 };
-use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+
+use crate::tag_overlay_store::{
+    is_pkey_keywords, is_pkey_project_tag, TagOverlayPropertyStore, TagOverlayPropertyStoreFactory,
+};
 
 const PKEY_SIZE_FMTID: windows::core::GUID =
     windows::core::GUID::from_u128(0xB725F130_47EF_101A_A5F1_02608C9EEBAC);
@@ -54,6 +63,7 @@ type GetItemPropFn = unsafe extern "system" fn(*mut c_void, *mut c_void, *const 
 type MapColToScidFn = unsafe extern "system" fn(*mut c_void, u32, *mut PROPERTYKEY) -> HRESULT;
 type GetDetailsExFn = unsafe extern "system" fn(*mut c_void, *const c_void, *const PROPERTYKEY, *mut RawPropVariant) -> HRESULT;
 type CompareIdsFn = unsafe extern "system" fn(*mut c_void, isize, *const c_void, *const c_void) -> HRESULT;
+type BindToObjectFn = unsafe extern "system" fn(*mut c_void, *const c_void, *mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
 
 type PsFormatForDisplayAllocFn = unsafe extern "system" fn(*const PROPERTYKEY, *const RawPropVariant, u32, *mut *mut u16) -> HRESULT;
 type PsFormatForDisplayFn = unsafe extern "system" fn(*const PROPERTYKEY, *const RawPropVariant, u32, *mut u16, u32) -> HRESULT;
@@ -70,18 +80,19 @@ static FN_MAP_COL_TO_SCID: AtomicUsize = AtomicUsize::new(0);
 static FN_GET_DETAILS_EX: AtomicUsize = AtomicUsize::new(0);
 static ORIG_GET_DETAILS_EX: AtomicUsize = AtomicUsize::new(0);
 static ORIG_COMPARE_IDS: AtomicUsize = AtomicUsize::new(0);
+static ORIG_BIND_TO_OBJECT: AtomicUsize = AtomicUsize::new(0);
 
 static ORIG_PS_FORMAT_ALLOC: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PS_FORMAT: AtomicUsize = AtomicUsize::new(0);
 
 static LIVE_FX: std::sync::OnceLock<RwLock<ExplorerFxSnapshot>> = std::sync::OnceLock::new();
 static LOCAL_SIZE_CACHE: std::sync::OnceLock<Mutex<HashMap<String, (u64, Instant)>>> = std::sync::OnceLock::new();
-static LOCAL_TAGS_CACHE: std::sync::OnceLock<Mutex<HashMap<String, (Vec<String>, Instant)>>> = std::sync::OnceLock::new();
 
 thread_local! {
     static IN_REC_PREPARE: Cell<bool> = const { Cell::new(false) };
     static IN_REC_DO: Cell<bool> = const { Cell::new(false) };
     static IN_ITEM_GET_VALUE_SIZE: Cell<bool> = const { Cell::new(false) };
+    static IN_BIND_TO_OBJECT: Cell<bool> = const { Cell::new(false) };
 }
 
 fn live_fx_lock() -> &'static RwLock<ExplorerFxSnapshot> {
@@ -97,10 +108,6 @@ pub fn live_fx_snapshot() -> ExplorerFxSnapshot {
 
 fn size_cache_lock() -> &'static Mutex<HashMap<String, (u64, Instant)>> {
     LOCAL_SIZE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn tags_cache_lock() -> &'static Mutex<HashMap<String, (Vec<String>, Instant)>> {
-    LOCAL_TAGS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub fn is_pinned_in_explorer() -> bool {
@@ -290,12 +297,7 @@ unsafe fn install_storage_hooks(offsets: &StorageSymbolOffsets) {
         }
     }
 
-    if let (Some(map_rva), Some(det_rva), Some(cmp_rva)) = (
-        offsets.cfs_map_column_to_scid_rva,
-        offsets.cfs_get_details_ex_rva,
-        offsets.cfs_compare_ids_rva,
-    ) {
-        FN_MAP_COL_TO_SCID.store(base + map_rva as usize, Ordering::SeqCst);
+    if let Some(det_rva) = offsets.cfs_get_details_ex_rva {
         let det_target = (base + det_rva as usize) as *mut c_void;
         if let Ok(orig) = MinHook::create_hook(det_target, cfs_get_details_ex_hook as _) {
             ORIG_GET_DETAILS_EX.store(orig as usize, Ordering::SeqCst);
@@ -303,9 +305,25 @@ unsafe fn install_storage_hooks(offsets: &StorageSymbolOffsets) {
         } else {
             FN_GET_DETAILS_EX.store(base + det_rva as usize, Ordering::SeqCst);
         }
-        let target = (base + cmp_rva as usize) as *mut c_void;
-        if let Ok(orig) = MinHook::create_hook(target, cfs_compare_ids_hook as _) {
-            ORIG_COMPARE_IDS.store(orig as usize, Ordering::SeqCst);
+    }
+
+    if let (Some(map_rva), Some(cmp_rva)) = (
+        offsets.cfs_map_column_to_scid_rva,
+        offsets.cfs_compare_ids_rva,
+    ) {
+        if FN_GET_DETAILS_EX.load(Ordering::SeqCst) != 0 {
+            FN_MAP_COL_TO_SCID.store(base + map_rva as usize, Ordering::SeqCst);
+            let target = (base + cmp_rva as usize) as *mut c_void;
+            if let Ok(orig) = MinHook::create_hook(target, cfs_compare_ids_hook as _) {
+                ORIG_COMPARE_IDS.store(orig as usize, Ordering::SeqCst);
+            }
+        }
+    }
+
+    if let Some(bind_rva) = offsets.cfs_bind_to_object_rva {
+        let target = (base + bind_rva as usize) as *mut c_void;
+        if let Ok(orig) = MinHook::create_hook(target, cfs_bind_to_object_hook as _) {
+            ORIG_BIND_TO_OBJECT.store(orig as usize, Ordering::SeqCst);
         }
     }
 }
@@ -330,14 +348,6 @@ unsafe fn install_propsys_formatting_hooks() {
 
 fn is_pkey_size(key: &PROPERTYKEY) -> bool {
     key.fmtid == PKEY_SIZE_FMTID && key.pid == PKEY_SIZE_PID
-}
-
-fn is_pkey_project_tag(key: &PROPERTYKEY) -> bool {
-    key.fmtid == PKEY_EXPLORER_TAGS_PROJECT_TAG.fmtid && key.pid == PKEY_EXPLORER_TAGS_PROJECT_TAG.pid
-}
-
-fn is_pkey_keywords(key: &PROPERTYKEY) -> bool {
-    key.fmtid == PKEY_KEYWORDS.fmtid && key.pid == PKEY_KEYWORDS.pid
 }
 
 fn query_cached_or_broker_size(path: &str) -> Option<u64> {
@@ -627,33 +637,137 @@ unsafe fn get_child_fs_path(p_cfs_folder: *mut c_void, itemid_child: *const c_vo
     Some(path.strip_prefix(r"\\?\").unwrap_or(&path).to_string())
 }
 
-fn query_cached_or_broker_tags(path: &str) -> Vec<String> {
-    let key = path.trim_end_matches('\\').to_ascii_lowercase();
-    if let Ok(cache) = tags_cache_lock().lock() {
-        if let Some((tags, ts)) = cache.get(&key) {
-            if ts.elapsed() < Duration::from_millis(500) {
-                return tags.clone();
+unsafe fn extract_variant_strings(var: *const RawPropVariant) -> Vec<String> {
+    if var.is_null() || (*var).vt == VT_EMPTY {
+        return Vec::new();
+    }
+    let v = &*(var as *const VARIANT);
+    let mut ppsz: *mut PWSTR = std::ptr::null_mut();
+    let mut count: u32 = 0;
+    if VariantToStringArrayAlloc(v, &mut ppsz, &mut count).is_ok() && !ppsz.is_null() {
+        let mut out = Vec::with_capacity(count as usize);
+        let slice = std::slice::from_raw_parts(ppsz, count as usize);
+        for &pw in slice {
+            if !pw.is_null() {
+                if let Ok(s) = pw.to_string() {
+                    for part in parse_tag_list(&s) {
+                        if !out.contains(&part) {
+                            out.push(part);
+                        }
+                    }
+                }
+                CoTaskMemFree(Some(pw.0 as *const c_void));
             }
         }
+        CoTaskMemFree(Some(ppsz as *const c_void));
+        return out;
     }
 
-    match send_broker_request(
-        &BrokerRequest::GetItemTags {
-            path: path.to_string(),
-        },
-        80,
-    ) {
-        Some(BrokerResponse::ItemTags { tags }) => {
-            if let Ok(mut cache) = tags_cache_lock().lock() {
-                if cache.len() > 512 {
-                    cache.clear();
-                }
-                cache.insert(key, (tags.clone(), Instant::now()));
-            }
-            tags
+    if let Ok(pw) = VariantToStringAlloc(v) {
+        if !pw.is_null() {
+            let out = pw
+                .to_string()
+                .map(|s| parse_tag_list(&s))
+                .unwrap_or_default();
+            CoTaskMemFree(Some(pw.0 as *const c_void));
+            return out;
         }
-        _ => Vec::new(),
     }
+    Vec::new()
+}
+
+unsafe fn write_tags_to_variant(prop_var: *mut RawPropVariant, tags: &[String]) -> bool {
+    let wides: Vec<Vec<u16>> = tags
+        .iter()
+        .map(|t| t.encode_utf16().chain(std::iter::once(0)).collect())
+        .collect();
+    let ptrs: Vec<PCWSTR> = wides.iter().map(|w| PCWSTR(w.as_ptr())).collect();
+    if let Ok(variant) = InitVariantFromStringArray(&ptrs) {
+        let _ = VariantClear(prop_var as *mut _);
+        std::ptr::copy_nonoverlapping(
+            &variant as *const VARIANT as *const RawPropVariant,
+            prop_var,
+            1,
+        );
+        std::mem::forget(variant);
+        return true;
+    }
+
+    let joined = tags.join("; ");
+    let wide: Vec<u16> = joined.encode_utf16().chain(std::iter::once(0)).collect();
+    let bstr = SysAllocString(PCWSTR(wide.as_ptr()));
+    if !bstr.is_empty() {
+        let _ = VariantClear(prop_var as *mut _);
+        (*prop_var).vt = VT_BSTR;
+        (*prop_var).w1 = 0;
+        (*prop_var).w2 = 0;
+        (*prop_var).w3 = 0;
+        (*prop_var).uh_val = bstr.into_raw() as u64;
+        return true;
+    }
+    false
+}
+
+unsafe extern "system" fn cfs_bind_to_object_hook(
+    p_cfs_folder: *mut c_void,
+    pidl: *const c_void,
+    pbc: *mut c_void,
+    riid: *const GUID,
+    ppv: *mut *mut c_void,
+) -> HRESULT {
+    let orig: BindToObjectFn = std::mem::transmute(ORIG_BIND_TO_OBJECT.load(Ordering::Relaxed));
+    let hr = orig(p_cfs_folder, pidl, pbc, riid, ppv);
+
+    if IN_BIND_TO_OBJECT.with(|c| c.get())
+        || riid.is_null()
+        || ppv.is_null()
+        || pidl.is_null()
+    {
+        return hr;
+    }
+
+    let target_iid = &*riid;
+    let is_factory = *target_iid == IPropertyStoreFactory::IID;
+    let is_store = *target_iid == IPropertyStore::IID;
+    if !is_factory && !is_store {
+        return hr;
+    }
+
+    IN_BIND_TO_OBJECT.with(|c| c.set(true));
+    let result = (|| -> Option<HRESULT> {
+        if is_child_folder(p_cfs_folder, pidl) != Some(false) {
+            return None;
+        }
+        let path = get_child_fs_path(p_cfs_folder, pidl)?;
+        let path_buf = PathBuf::from(&path);
+
+        if hr.is_ok() && !(*ppv).is_null() {
+            if is_factory {
+                let inner = IPropertyStoreFactory::from_raw(*ppv);
+                let wrapper: IUnknown =
+                    TagOverlayPropertyStoreFactory::new(inner, path_buf).into();
+                *ppv = std::ptr::null_mut();
+                return Some(wrapper.query(target_iid, ppv));
+            } else {
+                let inner = IPropertyStore::from_raw(*ppv);
+                let wrapper: IUnknown =
+                    TagOverlayPropertyStore::new(Some(inner), path_buf).into();
+                *ppv = std::ptr::null_mut();
+                return Some(wrapper.query(target_iid, ppv));
+            }
+        }
+
+        if hr.is_err() && is_store && !read_file_tags_fast(&path_buf).is_empty() {
+            let wrapper: IUnknown = TagOverlayPropertyStore::new(None, path_buf).into();
+            *ppv = std::ptr::null_mut();
+            return Some(wrapper.query(target_iid, ppv));
+        }
+
+        None
+    })();
+    IN_BIND_TO_OBJECT.with(|c| c.set(false));
+
+    result.unwrap_or(hr)
 }
 
 unsafe extern "system" fn cfs_get_details_ex_hook(
@@ -668,29 +782,32 @@ unsafe extern "system" fn cfs_get_details_ex_hook(
         return hr;
     }
     let key = &*scid;
-    if !is_pkey_project_tag(key) && !is_pkey_keywords(key) {
+    let is_proj = is_pkey_project_tag(key);
+    let is_kw = is_pkey_keywords(key);
+    if !is_proj && !is_kw {
         return hr;
     }
-    if hr.is_ok() && (*prop_var).vt != VT_EMPTY {
+    if is_proj && hr.is_ok() && (*prop_var).vt != VT_EMPTY {
         return hr;
     }
 
-    if let Some(item_path) = get_child_fs_path(p_cfs_folder, itemid) {
-        let tags = query_cached_or_broker_tags(&item_path);
-        if !tags.is_empty() {
-            let joined = tags.join("; ");
-            let wide: Vec<u16> = joined.encode_utf16().chain(std::iter::once(0)).collect();
-            let bstr = SysAllocString(windows::core::PCWSTR(wide.as_ptr()));
-            if !bstr.is_empty() {
-                let _ = VariantClear(prop_var as *mut _);
-                (*prop_var).vt = VT_BSTR;
-                (*prop_var).w1 = 0;
-                (*prop_var).w2 = 0;
-                (*prop_var).w3 = 0;
-                (*prop_var).uh_val = bstr.into_raw() as u64;
-                return S_OK;
-            }
-        }
+    let Some(item_path) = get_child_fs_path(p_cfs_folder, itemid) else {
+        return hr;
+    };
+    let our_tags = read_item_tags(&item_path);
+    if our_tags.is_empty() {
+        return hr;
+    }
+
+    let final_tags = if is_kw && hr.is_ok() && (*prop_var).vt != VT_EMPTY {
+        let native_tags = extract_variant_strings(prop_var);
+        merge_tag_lists(&native_tags, &our_tags)
+    } else {
+        our_tags
+    };
+
+    if !final_tags.is_empty() && write_tags_to_variant(prop_var, &final_tags) {
+        return S_OK;
     }
 
     hr

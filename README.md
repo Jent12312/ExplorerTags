@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="assets/brand/readme-hero.png" alt="ExplorerTags — Native Windows 10 / 11 Explorer Extension in Rust" width="860" />
+  <img src="assets/brand/readme-hero.svg" alt="ExplorerVision — Native Windows 10 / 11 Explorer Extension in Rust" width="860" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/Jent12312/ExplorerTags/releases"><img src="https://img.shields.io/badge/Version-2.0.0-7C3AED?style=flat-square" alt="Version 2.0.0" /></a>
+  <a href="https://github.com/Jent12312/ExplorerTags/releases"><img src="https://img.shields.io/badge/Version-2.1.0-7C3AED?style=flat-square" alt="Version 2.1.0" /></a>
   <a href="https://github.com/Jent12312/ExplorerTags/actions/workflows/ci.yml"><img src="https://github.com/Jent12312/ExplorerTags/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/Jent12312/ExplorerTags/releases"><img src="https://img.shields.io/github/downloads/Jent12312/ExplorerTags/total?style=flat-square&color=7C3AED&label=Downloads" alt="Downloads" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Language-Rust%202021-DEA584?style=flat-square&logo=rust" alt="Rust 2021" /></a>
@@ -14,130 +14,140 @@
 </p>
 
 <p align="center">
-  <strong>Русский</strong> / <a href="README.en.md">English</a>
+  <strong>English</strong> / <a href="README.ru.md">Русский</a>
   &nbsp;/&nbsp;
-  <a href="https://github.com/Jent12312/ExplorerTags/releases/latest">Скачать установщик (Releases)</a>
+  <a href="https://github.com/Jent12312/ExplorerTags/releases/latest">Download Installer (Releases)</a>
   &nbsp;/&nbsp;
-  <a href="CHANGELOG.md">Журнал изменений</a>
+  <a href="CHANGELOG.md">Changelog</a>
   &nbsp;/&nbsp;
-  <a href="https://github.com/Jent12312/ExplorerTags/discussions">Обсуждения (Discussions)</a>
+  <a href="https://github.com/Jent12312/ExplorerTags/discussions">Discussions</a>
   &nbsp;/&nbsp;
-  <a href="https://boosty.to/jents">Поддержать (Boosty)</a>
+  <a href="https://boosty.to/jents">Support (Boosty)</a>
   &nbsp;/&nbsp;
-  <a href="#сборка-из-исходников">Сборка из исходников</a>
+  <a href="#build-from-source">Build from Source</a>
 </p>
 
-**ExplorerTags** — нативное расширение для Проводника Windows на **Rust + Slint + MinHook**, которое объединяет цветную маркировку и мульти-теги для **папок** *(теги для отдельных файлов пока не работают)*, отображение размера папок прямо в родной колонке **«Размер»**, кастомизацию интерфейса Проводника и быстрый предпросмотр файлов по клавише **Пробел** (QuickLook).
+**ExplorerVision** *(formerly **ExplorerTags**)* is a native Windows File Explorer extension written in **Rust + Slint + MinHook** that brings color coding and multi-tags for **both folders and individual files**, native folder sizes directly inside the **Size** column, Explorer UI customization, and an instant **Spacebar** QuickLook previewer with WebView2, 3D models, media playback, and pagination.
 
-<p align="center">
-  <img src="docs/screenshots/explorer-folder-sizes.png" alt="Проводник Windows с цветными папками, группировкой по тегам, размерами папок и прозрачностью" width="820" />
-</p>
-
----
-
-## Ключевые возможности
-
-### 1. Цвет папок и мульти-теги для папок
 > [!NOTE]
-> **Теги для файлов пока не работают:** функция назначения и отображения тегов для отдельных файлов временно не работает (экспериментальный задел). Стабильно поддерживаются теги, иконки и цветовая маркировка для **папок**.
+> **Rebranding Notice (v2.1.0):** Starting with **v2.1.0**, **ExplorerTags** has been rebranded to **ExplorerVision** to reflect its expanded scope beyond tags (QuickLook WebView2/3D/media preview, native folder sizes, and Explorer UI customization). To ensure seamless in-place upgrades from v2.0.0 without breaking existing user data or shell integrations, internal crate names, binaries (`ExplorerTags.dll`, `ExplorerTagsUI.exe`, `explorer-tags-tray.exe`), registry keys, `%APPDATA%\ExplorerTags`, and the GitHub repository URL (`Jent12312/ExplorerTags`) remain unchanged.
 
-* **Папки:** В контекстном меню Проводника доступен пункт **«Настроить папку...»**.
-* **Безопасное хранение тегов:** Для **папок** используются `desktop.ini` (UTF-16 LE) + системная иконка и цвет + `registry.json`.
-* **Мульти-теги и цвета по умолчанию:** Можно назначать сразу несколько тегов на объект; при выборе тега у папки автоматически подставляется закреплённый за ним цвет.
-* **Студия цвета папок (RGB / HSL / ChooseColorW):** Генерация 8-слойных `.ico` (16×16 – 256×256) прямо в памяти, 24 предустановленных оттенка и каталог готовых иконок.
-* **Защита от переименования (NTFS File ID):** Отслеживание 128-битного `FILE_ID_128` сохраняет привязку тегов при переименовании и перемещении папок.
+Full release history is available in [CHANGELOG.md](CHANGELOG.md).
 
 <p align="center">
-  <img src="docs/screenshots/folder-customizer.png" alt="Окно настройки цвета и тегов папки ExplorerTagsUI" width="680" />
-</p>
-
-### 2. Размер папок в родной колонке «Размер» (`System.Size`)
-* **Нативное отображение и единицы (`байт / КБ / МБ / ГБ / ТБ`):** Внутрипроцессные перехваты `windows.storage.dll` и `propsys.dll` (`PSFormatForDisplay` / `PSFormatForDisplayAlloc`) выводят размер папок в штатной колонке **«Размер»** и автоматически масштабируют единицы для файлов и папок вместо принудительных КБ.
-* **Правильная сортировка:** Папки корректно сортируются по своему размеру как внутри группы папок, так и в смешанном режиме вместе с файлами.
-* **Быстрый движок, bottom-up кэш и нулевой фоновый шторм:**
-  * При запущенном **Voidtools Everything** размеры запрашиваются мгновенно через IPC (`< 1 мс`).
-  * Без Everything используется нативный Win32-обход на базе `FindFirstFileExW` (`FIND_FIRST_EX_LARGE_FETCH`) с **bottom-up кэшированием подпапок** (до глубины 3) и двухконтурным планировщиком **Fast Lane / Deep Lane (LIFO)**.
-  * Посчитанные размеры сохраняются на диск (`%APPDATA%\ExplorerTags\folder_sizes.json`) и мгновенно подгружаются после перезагрузки ПК.
-  * Фоновый наблюдатель `ReadDirectoryChangesW` (без прав администратора) помечает изменённые узлы в памяти без лишней нагрузки на диск и пересчитывает только открытые пользователем папки.
-* **Контроль нагрузки на диск и фильтры:**
-  * **Тихий (по умолчанию, до ~10% диска):** фоновый поток `THREAD_MODE_BACKGROUND_BEGIN` с адаптивными паузами между батчами.
-  * **Средний (~35% диска)** и **Быстрый** — переключаются мгновенно прямо во время обхода.
-  * Тумблеры: смешанная сортировка папок с файлами, сетевые диски и **«Считать системные папки (Windows, Program Files, ProgramData)»** с предупреждением.
-
-### 3. Кастомизация Проводника (`ExplorerTags.dll` + контроллер окон)
-Встроенный резолвер PDB-символов (`pe_symbols.rs` с кэшированием RVA в `%APPDATA%\ExplorerTags\symbol_offsets.json`) и `minhook` обеспечивают нативное изменение поведения Проводника без сторонних утилит:
-* **Зебра-строки в списке:** Чередующаяся мягкая подсветка строк в таблице/списке Проводника через `dui70.dll` (`DirectUI::Element::PaintBackground`).
-* **Окна Проводника:** Регулировка прозрачности активного и неактивного окна (30%–100%), режимы без рамок (`BorderlessFrame`, `FullBorderless` с перетаскиванием по `Alt + ЛКМ`), закрепление `Always on Top` и скрытие пунктирной рамки фокуса (`ItemsView`).
-
-<p align="center">
-  <img src="docs/screenshots/tray-explorer-fx.png" alt="Вкладка «Вид Проводника» в параметрах ExplorerTags" width="740" />
-</p>
-
-### 4. Быстрый предпросмотр по клавише «Пробел» (QuickLook)
-* Мгновенное открытие предпросмотра для файлов и папок с защитой от облачных placeholder-ов OneDrive/iCloud.
-* Поддержка изображений (масштаб `100% / По окну`), кода с подсветкой и поиском по строкам (`Ctrl+F`, UTF-16 LE/BE, UTF-8, CP_ACP), документов `.docx` / `.xlsx` / `.pptx` / `.odt` / `.ods`, архивов, PDF и папок (с расчётом размера), с учётом мультимониторного DPI.
-
-<p align="center">
-  <img src="docs/screenshots/quicklook-code.png" alt="Быстрый предпросмотр кода с подсветкой синтаксиса в QuickLook" width="740" />
-</p>
-
-### 5. Ассистент в системном трее (`explorer-tags-tray`)
-* Список всех размеченных папок с фильтрацией по тегам, поиском и отображением размера.
-* Управление справочником тегов (и цветами по умолчанию), вкладка **«Вид Проводника»**, настройка профилей нагрузки, темы (`Как в Windows` / `Тёмная` / `Светлая`) и автозапуска.
-
-<p align="center">
-  <img src="docs/screenshots/tray-folders.png" alt="Ассистент в системном трее — список размеченных папок" width="740" />
+  <img src="docs/screenshots/explorer-folder-sizes.png" alt="Windows Explorer with colored folders, tag grouping, folder sizes, and window transparency" width="820" />
 </p>
 
 ---
 
-## Архитектура проекта
+## Key Features
+
+### 1. Native Tags for Files & Folders + Folder Color Studio
+* **Native File & Folder Tagging:**
+  * **Folders:** Right-click any folder in File Explorer and choose **«Настроить папку...»** (Customize folder) to set colors, icons, and multi-tags (`desktop.ini` UTF-16 LE + `%APPDATA%\ExplorerTags\registry.json`).
+  * **Any File Type:** Right-click any file to assign tags stored safely in **NTFS Alternate Data Streams** (`<file>:ExplorerTags`) with backup sync in `registry.json` — **zero modification to file bytes or checksums**.
+  * **Native Explorer Integration:** Displays tags in **Project Tag** (`ExplorerTags.ProjectTag`) and **Tags** (`System.Keywords`) columns with grouping, sorting, Details pane (`PreviewDetails` / `FullDetails`), and `InfoTip` tooltips. Seamlessly merges with existing file metadata (`.jpg`, `.docx`, `.mp4`, etc.) without duplicates.
+  * **Tags Column Enabled by Default:** Installing or registering `ExplorerTags.dll` configures Explorer's standard folder templates (`Generic`, `Documents`, `Downloads`, `Pictures`, `Music`, `Videos`, etc.) to show the **Tags** column right after **Size** (cleanly reverted on uninstall).
+* **Multi-Tags & Default Colors:** Assign multiple tags per item; selecting a tag automatically applies its bound default color to folders.
+* **Folder Color Studio (RGB / HSL / ChooseColorW):** Generates 8-layer `.ico` files (16×16 – 256×256) in memory, with 24 presets and a built-in icon gallery.
+* **Rename & Move Protection (NTFS File ID):** Tracks 128-bit `FILE_ID_128` so tag bindings survive folder renames and moves.
+
+<p align="center">
+  <img src="docs/screenshots/folder-customizer.png" alt="ExplorerVision folder color and tag customizer" width="680" />
+</p>
+
+### 2. Native Folder Sizes in the «Size» Column (`System.Size`)
+* **Native Display & Auto Units (`bytes / KB / MB / GB / TB`):** In-process hooks in `windows.storage.dll` and `propsys.dll` (`PSFormatForDisplay` / `PSFormatForDisplayAlloc`) render folder sizes directly in the native **Size** column with automatic unit scaling.
+* **Accurate Sorting:** Folders sort properly by size both within the folder group and in mixed file+folder sorting mode.
+* **Fast Engine, Bottom-Up Cache & Zero Background Storm:**
+  * When **Voidtools Everything** is running, folder sizes are fetched via IPC in `< 1 ms`.
+  * Without Everything, a native Win32 walker (`FindFirstFileExW` + `FIND_FIRST_EX_LARGE_FETCH`) performs **bottom-up subfolder caching** (up to depth 3) using a dual-lane **Fast Lane / Deep Lane (LIFO)** scheduler.
+  * Computed sizes persist to `%APPDATA%\ExplorerTags\folder_sizes.json` and load instantly across Explorer restarts and reboots.
+  * A non-elevated `ReadDirectoryChangesW` watcher marks changed paths dirty in memory with zero wasted disk I/O and only recalculates folders you actually view.
+* **Disk Load Profiles & Filters:**
+  * **Quiet (default, up to ~10% disk):** background thread (`THREAD_MODE_BACKGROUND_BEGIN`) with adaptive batch throttling.
+  * **Medium (~35% disk)** and **Fast** profiles — switchable live mid-scan.
+  * Toggles for mixed folder/file sorting, network drives, and **system folders (`Windows`, `Program Files`, `ProgramData`)** with a warning.
+
+### 3. Explorer UI Customization (`ExplorerTags.dll` + Window Controller)
+An embedded PDB symbol resolver (`pe_symbols.rs` with cached RVAs in `%APPDATA%\ExplorerTags\symbol_offsets.json`) and `minhook` customize Explorer natively without third-party tools:
+* **Zebra Stripes:** Alternating subtle row highlights in Explorer details/list views via `dui70.dll` (`DirectUI::Element::PaintBackground`).
+* **Explorer Windows:** Active/inactive window opacity (30%–100%), borderless modes (`BorderlessFrame`, `FullBorderless` with `Alt + Left-Click` window dragging), `Always on Top`, and hiding the dotted focus rectangle (`ItemsView`).
+
+<p align="center">
+  <img src="docs/screenshots/tray-explorer-fx.png" alt="Explorer FX settings tab in ExplorerVision" width="740" />
+</p>
+
+### 4. Spacebar QuickLook Preview (WebView2 + Native Decoders)
+* **Instant Preview & Tag Badge:** Press **Space** on any file or folder (with cloud placeholder protection for OneDrive/iCloud). Displays an outlined tag badge in the header.
+* **Embedded Edge WebView2 Host:** Lazy STA initialization with automatic `msedgewebview2.exe` unload after 180s idle and seamless Slint fallback if WebView2 Runtime is unavailable.
+* **Rich Document, Table, Code & 3D Previews:**
+  * GitHub-styled Markdown, selectable syntax-highlighted code, sortable/copyable **CSV / TSV / XLSX** tables, clean Chromium PDF (toolbar hidden), and an **offline WebGL2 3D viewer** for `.obj`, `.stl`, and `.glb`.
+  * **Pagination:** Large text/code files (500 lines/page) and tables (200 rows/page) with a page switcher in the QuickLook header.
+  * **Studio Media Player:** Autoplay, `−5s / +5s` seek, scrubber, saved volume, `0.5x–2x` speed, repeat, and fullscreen.
+  * **Extended Formats & Caching:** HEIC, HEIF, AVIF, TIFF, JXR, DDS, and RAW (`.dng`, `.cr2`, `.nef`, `.arw`, `.orf`, `.rw2`) via Windows WIC, crisp `.svg` via `resvg`, `.docx` / `.pptx` / `.odt` / `.ods`, `.zip` (with CP866/OEM Cyrillic filename decoding), folders (with size calculation), async STA worker, and LRU preview cache.
+
+<p align="center">
+  <img src="docs/screenshots/quicklook-code.png" alt="QuickLook code preview with syntax highlighting" width="740" />
+</p>
+
+### 5. System Tray Assistant (`explorer-tags-tray`)
+* Browse all tagged **Items** (filter by `All / Folders / Files`, search by name/tag, view live folder sizes).
+* Manage the tag dictionary (and default colors), **Explorer FX** settings, disk load profiles, theme (`Windows` / `Dark` / `Light`), and Windows startup (`Run` + `StartupApproved\Run` sync).
+
+<p align="center">
+  <img src="docs/screenshots/tray-folders.png" alt="ExplorerVision system tray assistant — tagged items list" width="740" />
+</p>
+
+---
+
+## Project Architecture
 
 ```
 ExplorerTags/
 ├── assets/
-│   └── brand/                   # Фирменный логотип, баннер и иконки (SVG, PNG, ICO)
+│   └── brand/                   # Brand logo, hero banner, and icons (SVG, PNG, ICO)
 ├── crates/
-│   ├── explorer-tags-core/      # Ядро: desktop.ini, NTFS ADS (:ExplorerTags),
-│   │                            # NTFS File ID, Win32 FindFirstFileExW + bottom-up кэш,
-│   │                            # IPC-брокер Named Pipe и резолвер PDB-символов
-│   ├── explorer-tags-shell/     # COM In-Process DLL и внутрипроцессные хуки Explorer:
-│   │                            # IExplorerCommand (папки и *), IPropertyStore,
-│   │                            # MinHook для System.Size, сортировки, меню и DUI70
-│   ├── explorer-tags-ui/        # Нативный Slint GUI настройки тегов, цветов и иконок
-│   └── explorer-tags-tray/      # Фоновый агент трея: QuickLook, контроллер окон,
-│                                # инжектор ExplorerTags.dll и наблюдатель ReadDirectoryChangesW
-├── docs/screenshots/            # Скриншоты приложения
-├── Icons/                       # Набор готовых иконок папок
-├── res/                         # Схема свойств (PropertySchema.propdesc) и AppxManifest.xml
-└── CHANGELOG.md                 # Журнал изменений по версиям
+│   ├── explorer-tags-core/      # Core: desktop.ini, NTFS ADS (:ExplorerTags),
+│   │                            # NTFS File ID, Win32 FindFirstFileExW + bottom-up cache,
+│   │                            # Named Pipe IPC broker & PDB symbol resolver
+│   ├── explorer-tags-shell/     # COM In-Process DLL & Explorer hooks:
+│   │                            # IExplorerCommand (folders & *), IPropertyStore,
+│   │                            # MinHook for System.Size, sorting, FolderTypes & DUI70
+│   ├── explorer-tags-ui/        # Native Slint GUI for folder/file tags, colors & icons
+│   └── explorer-tags-tray/      # Tray agent: QuickLook (WebView2 + WIC + resvg),
+│                                # window FX, DLL injector & ReadDirectoryChangesW watcher
+├── docs/screenshots/            # Application screenshots
+├── Icons/                       # Built-in folder icon pack
+├── res/                         # PropertySchema.propdesc & AppxManifest.xml
+└── CHANGELOG.md                 # Version changelog
 ```
 
 ---
 
-## Горячие клавиши и управление
+## Hotkeys & Controls
 
-| Действие | Где работает | Что происходит |
+| Action | Where | Behavior |
 |---|---|---|
-| **Space (Пробел)** | Проводник / Рабочий стол | Открыть / закрыть быстрый предпросмотр (QuickLook) |
-| **Esc** | Окно QuickLook | Закрыть предпросмотр |
-| **Ctrl + F** | QuickLook (режим кода) | Поиск по строкам файла |
-| **Ctrl + Alt + B** | В любом месте | Переключить режим рамок Проводника |
-| **Ctrl + Alt + T** | В любом месте | Включить / выключить прозрачность окон Проводника |
-| **Alt + ЛКМ** | Полный Borderless Проводник | Перетаскивание окна Проводника за любую область |
-| **ПКМ по папке** *(или файлу)* | Проводник Windows | Пункт **«Настроить папку...»** *(пункт **«Настроить теги файла...»** для файлов пока не работает)* |
-| **ЛКМ по иконке трея** | Панель задач | Открыть окно параметров ExplorerTags |
+| **Space** | File Explorer / Desktop | Open / close QuickLook preview |
+| **Esc** | QuickLook window | Close preview |
+| **Ctrl + F** | QuickLook (code view) | Search lines in file |
+| **Ctrl + Alt + B** | Global | Cycle Explorer window border mode |
+| **Ctrl + Alt + T** | Global | Toggle Explorer window transparency |
+| **Alt + Left-Click** | Full Borderless Explorer | Drag Explorer window from anywhere |
+| **Right-click folder / file** | File Explorer | Open **Customize folder** or **Configure file tags** dialog |
+| **Left-click tray icon** | Taskbar | Open ExplorerVision settings window |
 
 ---
 
-## Сборка из исходников
+## Build from Source
 
-### Требования
-* **ОС:** Windows 10 или Windows 11 (64-bit).
-* **Rust:** 1.80+ (target `x86_64-pc-windows-msvc`).
+### Requirements
+* **OS:** Windows 10 or Windows 11 (64-bit).
+* **Rust:** 1.80+ (`x86_64-pc-windows-msvc`).
 * **Visual Studio Build Tools / MSVC C++**.
 
-### Команды сборки
+### Commands
 
 ```powershell
 git clone https://github.com/Jent12312/ExplorerTags.git
@@ -148,27 +158,27 @@ cargo clippy --workspace --all-targets
 cargo build --release --workspace
 ```
 
-Готовые бинарники появятся в `target\release\`:
-* `ExplorerTags.dll` (регистрируется через `regsvr32 /s ExplorerTags.dll`)
+Compiled binaries are output to `target\release\`:
+* `ExplorerTags.dll` (register via `regsvr32 /s ExplorerTags.dll`)
 * `ExplorerTagsUI.exe`
 * `explorer-tags-tray.exe`
 
-Готовый установщик для Windows доступен на странице [GitHub Releases](https://github.com/Jent12312/ExplorerTags/releases).
+Pre-built Windows installers are available on [GitHub Releases](https://github.com/Jent12312/ExplorerTags/releases).
 
 ---
 
-## Поддержать разработку
+## Support Development
 
-Если ExplorerTags экономит вам время, вы можете поддержать развитие проекта:
+If ExplorerVision saves you time, you can support the project:
 
-* **Boosty (карты РФ и зарубежные карты):** https://boosty.to/jents
+* **Boosty (cards):** https://boosty.to/jents
 * **USDT (TRC-20):** `TPGK1k7qynFsgck4t8J3LYANtAiEeJMYoE`
 * **TON / USDT (TON):** `UQDaFAFwj2_4iEk9Vu7TL1cHSr4YaapMf3CKhm6Yn0OkM7It`
 
 ---
 
-## Лицензия
+## License
 
-Проект распространяется по модели **двойного лицензирования (Dual-License)**:
-* **Открытая лицензия:** [GNU GPLv3](LICENSE) — бесплатно для личного использования и open-source проектов на условиях GPLv3.
-* **Коммерческая лицензия:** [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md) — для использования или встраивания в закрытые коммерческие продукты. Контакты: `atabek12312@gmail.com` / Telegram [@Atabek12312](https://t.me/Atabek12312).
+**ExplorerVision** is dual-licensed:
+* **Open-Source:** [GNU GPLv3](LICENSE) — free for personal use and GPLv3-compatible open-source projects.
+* **Commercial:** [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md) — required for proprietary / closed-source commercial integration. Contact: `atabek12312@gmail.com` / Telegram [@Atabek12312](https://t.me/Atabek12312).

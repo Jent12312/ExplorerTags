@@ -1,4 +1,4 @@
-import { ScrollView, LineEdit, Slider } from "std-widgets.slint";
+import { ScrollView, LineEdit } from "std-widgets.slint";
 
 export struct IconData {
     id: int,
@@ -73,7 +73,7 @@ component FluentButton inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "ExplorerTags";
+    title: "ExplorerVision";
     icon: @image-url("../../../assets/brand/logo-256.png");
     preferred-width: 700px;
     preferred-height: 590px;
@@ -109,8 +109,6 @@ export component AppWindow inherits Window {
     in-out property <bool> show-custom-color: false;
     in-out property <string> custom-color-hex: "8B5CF6";
     in property <bool> custom-color-active: false;
-    in-out property <float> hue-val: 258.0;
-    in-out property <float> lightness-val: 60.0;
 
     in-out property <bool> show-new-tag-dialog: false;
     in-out property <string> new-tag-input: "";
@@ -125,7 +123,6 @@ export component AppWindow inherits Window {
     callback custom-color-selected(string);
     callback generate-color-clicked(string);
     callback open-system-color-picker();
-    callback hsl-slider-changed(float, float);
     callback tag-toggled(string);
     callback apply-clicked(int); // icon-id (выбранные теги читаются на стороне Rust)
     callback remove-tag-clicked();
@@ -150,7 +147,7 @@ export component AppWindow inherits Window {
                 horizontal-stretch: 1;
                 min-width: 0px;
 
-                Rectangle {
+                if !file-only-mode : Rectangle {
                     width: 48px;
                     height: 48px;
                     border-radius: 8px;
@@ -231,7 +228,7 @@ export component AppWindow inherits Window {
                 }
 
                 Text {
-                    text: "ExplorerTags";
+                    text: "ExplorerVision";
                     font-size: 12px;
                     font-weight: 600;
                     color: text-muted;
@@ -322,58 +319,6 @@ export component AppWindow inherits Window {
                             background: @linear-gradient(90deg, #ef4444 0%, #f59e0b 25%, #10b981 50%, #3b82f6 75%, #8b5cf6 100%);
                             border-width: 1px;
                             border-color: border-card;
-                        }
-                    }
-
-                    VerticalLayout {
-                        spacing: 8px;
-                        padding-left: 16px;
-                        padding-right: 16px;
-
-                        HorizontalLayout {
-                            spacing: 12px;
-                            alignment: center;
-
-                            Text {
-                                text: "Оттенок:";
-                                font-size: 12px;
-                                color: text-secondary;
-                                width: 84px;
-                                vertical-alignment: center;
-                            }
-
-                            Slider {
-                                minimum: 0.0;
-                                maximum: 360.0;
-                                value <=> hue-val;
-                                horizontal-stretch: 1;
-                                changed(v) => {
-                                    root.hsl-slider-changed(v, lightness-val);
-                                }
-                            }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 12px;
-                            alignment: center;
-
-                            Text {
-                                text: "Яркость:";
-                                font-size: 12px;
-                                color: text-secondary;
-                                width: 84px;
-                                vertical-alignment: center;
-                            }
-
-                            Slider {
-                                minimum: 25.0;
-                                maximum: 80.0;
-                                value <=> lightness-val;
-                                horizontal-stretch: 1;
-                                changed(v) => {
-                                    root.hsl-slider-changed(hue-val, v);
-                                }
-                            }
                         }
                     }
 
@@ -586,7 +531,7 @@ export component AppWindow inherits Window {
                 alignment: space-between;
 
                 Text {
-                    text: "Теги проекта (можно выбрать несколько):";
+                    text: file-only-mode ? "Теги файла (можно выбрать несколько):" : "Теги проекта (можно выбрать несколько):";
                     font-size: 13px;
                     font-weight: 500;
                     color: text-secondary;

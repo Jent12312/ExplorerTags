@@ -35,8 +35,8 @@ pub use ipc_broker::{
     BROKER_PIPE_NAME,
 };
 pub use item_tags::{
-    apply_item_settings, get_item_state, read_file_tags_ads, read_item_tags, remove_item_tags,
-    reset_item, write_file_tags_ads,
+    apply_item_settings, get_item_state, merge_tag_lists, read_file_tags_ads, read_file_tags_fast,
+    read_item_tags, remove_item_tags, reset_item, write_file_tags_ads,
 };
 pub use pe_symbols::{
     ensure_storage_symbols_resolved, extract_pe_rsds, load_cached_storage_offsets,

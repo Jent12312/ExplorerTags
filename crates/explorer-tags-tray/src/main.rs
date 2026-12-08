@@ -18,36 +18,45 @@ use explorer_tags_core::{
 };
 use folder_size_service::FolderSizeService;
 use quick_look::keyboard_hook::{
-    is_quicklook_enabled, set_on_close, set_on_fx_hotkey, set_on_trigger, set_quicklook_enabled,
-    set_quicklook_open, start_keyboard_hook, stop_keyboard_hook,
+    get_last_explorer_hwnd, is_our_quicklook_window, is_quicklook_enabled, is_quicklook_open,
+    set_last_explorer_hwnd, set_on_close, set_on_fx_hotkey, set_on_trigger, set_quicklook_enabled,
+    set_quicklook_hwnd_for_kbd, set_quicklook_open, start_keyboard_hook, stop_keyboard_hook,
+    trigger_quicklook_close_from_window,
 };
 use quick_look::mouse_hook::{
-    set_on_mouse_close, set_quicklook_hwnd_for_mouse, start_mouse_hook, stop_mouse_hook,
+    dispatch_mouse_wheel, set_on_mouse_close, set_on_mouse_wheel, set_quicklook_hwnd_for_mouse,
+    start_mouse_hook, stop_mouse_hook,
 };
-use quick_look::{filter_code_lines, ViewMode};
-use slint::{ComponentHandle, ModelRc, SharedPixelBuffer, VecModel};
+use quick_look::office_export;
+use quick_look::preview_host::PreviewHostController;
+use quick_look::webview_host::{WebViewContent, WebViewHostController};
+use quick_look::worker::{current_preview_gen, next_preview_gen, PreviewWorker};
+use quick_look::{FilePreviewData, PaginationKind, RawImageData, ViewMode};
+use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, VecModel};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tray::{set_tray_action_callback, wake_existing_tray, TrayIcon};
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, RECT,
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromWindow, RedrawWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    RDW_ALLCHILDREN, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW,
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, SetWindowLongPtrW,
-    SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SW_SHOWNORMAL, WS_EX_NOACTIVATE,
+    CallWindowProcW, FindWindowW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowRect, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
+    GWLP_WNDPROC, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNORMAL, WNDPROC, WS_EX_NOACTIVATE,
 };
 
 struct SingleInstanceGuard(HANDLE);
@@ -138,6 +147,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(Box::new(e));
         }
     };
+    if let Some(hwnd) = get_quicklook_hwnd() {
+        ensure_quicklook_noactivate(hwnd);
+        set_quicklook_hwnd_for_mouse(hwnd);
+        set_quicklook_hwnd_for_kbd(hwnd);
+    }
 
     let tray_icon_file = find_tray_icon_file();
     let _tray_icon = match TrayIcon::new(tray_icon_file.as_ref()) {
@@ -211,33 +225,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     apply_theme_to_windows(&settings_win, &quicklook_win, &initial_fx.theme_mode);
-    refresh_folders_in_settings(&settings_win, &registry_rc.lock().unwrap(), "", "");
+    refresh_folders_in_settings(&settings_win, &registry_rc.lock().unwrap(), "", "", 0);
     refresh_tags_in_settings(&settings_win, &tags_store_rc.lock().unwrap());
     settings_win.set_autostart_enabled(is_autostart_enabled());
     settings_win.set_quicklook_enabled(is_quicklook_enabled());
     sync_fx_to_settings_ui(&settings_win, &initial_fx);
 
-    // QuickLook состояние текущего файла и исходного кода (для Ctrl+F поиска)
+    // QuickLook состояние текущего файла, хост нативного Office-превью, WebView2-хост и фоновый воркер
+    office_export::prune_preview_cache_async();
     let current_viewed_path = Arc::new(Mutex::new(None::<PathBuf>));
-    let current_code_source = Arc::new(Mutex::new(None::<(String, String, String)>));
+    let last_applied_path = Arc::new(Mutex::new(None::<String>));
+    let last_non_code_mode = Arc::new(Mutex::new(ViewMode::Image));
+    let page_state = Arc::new(Mutex::new((PaginationKind::None, 0u32, 0u32)));
+    let webview_pair_state = Arc::new(Mutex::new((None::<WebViewContent>, None::<WebViewContent>)));
+    let prev_foreground_hwnd = Arc::new(Mutex::new(0isize));
+    let smooth_scroll_remaining = Arc::new(Mutex::new(0.0f32));
+    let preview_host = PreviewHostController::start();
+    let webview_host = WebViewHostController::start();
 
     let ql_weak = quicklook_win.as_weak();
     let ql_weak_for_close = quicklook_win.as_weak();
+    let host_for_close = preview_host.clone();
+    let wv_for_close = webview_host.clone();
+    let last_path_for_close = Arc::clone(&last_applied_path);
+    let smooth_for_close = Arc::clone(&smooth_scroll_remaining);
 
     quicklook_win.on_close_clicked(move || {
+        next_preview_gen();
         set_quicklook_open(false);
+        *last_path_for_close.lock().unwrap() = None;
+        reset_smooth_scroll(&smooth_for_close);
+        host_for_close.hide();
+        wv_for_close.hide();
+        if let Some(hwnd) = get_quicklook_hwnd() {
+            ensure_quicklook_noactivate(hwnd);
+        }
         if let Some(ql) = ql_weak_for_close.upgrade() {
+            clear_quicklook_ui_state(&ql);
             ql.hide().ok();
         }
+        restore_explorer_focus_if_needed();
     });
 
     let curr_path_for_open = Arc::clone(&current_viewed_path);
     let ql_weak_for_open = quicklook_win.as_weak();
+    let host_for_open = preview_host.clone();
+    let wv_for_open = webview_host.clone();
+    let last_path_for_open = Arc::clone(&last_applied_path);
+    let smooth_for_open = Arc::clone(&smooth_scroll_remaining);
     quicklook_win.on_open_with_clicked(move || {
+        next_preview_gen();
         if let Ok(lock) = curr_path_for_open.lock() {
             if let Some(p) = lock.as_ref() {
                 let p_str = p.to_string_lossy().to_string();
                 let p_hstring = HSTRING::from(p_str.as_str());
+                // SAFETY: ShellExecuteW с валидным HSTRING пути.
                 unsafe {
                     let _ = ShellExecuteW(
                         None,
@@ -251,129 +293,399 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         set_quicklook_open(false);
+        *last_path_for_open.lock().unwrap() = None;
+        reset_smooth_scroll(&smooth_for_open);
+        host_for_open.hide();
+        wv_for_open.hide();
+        if let Some(hwnd) = get_quicklook_hwnd() {
+            ensure_quicklook_noactivate(hwnd);
+        }
         if let Some(ql) = ql_weak_for_open.upgrade() {
+            clear_quicklook_ui_state(&ql);
             ql.hide().ok();
         }
     });
 
-    let code_src_for_search = Arc::clone(&current_code_source);
-    let ql_weak_for_search = quicklook_win.as_weak();
-    quicklook_win.on_code_search_changed(move |query| {
-        let maybe_src = code_src_for_search.lock().unwrap().clone();
-        if let (Some((raw_text, ext, file_name)), Some(ql)) = (maybe_src, ql_weak_for_search.upgrade()) {
-            let filtered = filter_code_lines(&raw_text, &ext, &file_name, query.as_str(), 300);
-            let match_count = filtered.len();
-            ql.set_code_lines(to_slint_code_lines(filtered));
-            if query.trim().is_empty() {
-                let total = raw_text.lines().count().max(1);
-                ql.set_code_stats(format!("{total} строк").into());
-            } else {
-                ql.set_code_stats(format!("Найдено строк: {match_count}").into());
+    let last_mode_for_toggle = Arc::clone(&last_non_code_mode);
+    let ql_weak_for_toggle = quicklook_win.as_weak();
+    let smooth_for_toggle = Arc::clone(&smooth_scroll_remaining);
+    let wv_for_toggle = webview_host.clone();
+    let wv_pair_for_toggle = Arc::clone(&webview_pair_state);
+    let curr_path_for_toggle = Arc::clone(&current_viewed_path);
+    quicklook_win.on_toggle_code_view(move |show_code| {
+        reset_smooth_scroll(&smooth_for_toggle);
+        let Some(ql) = ql_weak_for_toggle.upgrade() else {
+            return;
+        };
+        let (main_wv, alt_wv) = {
+            let guard = wv_pair_for_toggle.lock().unwrap();
+            (guard.0.clone(), guard.1.clone())
+        };
+        if let (Some(main_c), Some(alt_c)) = (main_wv, alt_wv) {
+            if let Some(hwnd) = get_quicklook_hwnd() {
+                let target = if show_code { alt_c } else { main_c };
+                let path = curr_path_for_toggle
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_default();
+                let vp_rect = viewport_screen_rect(hwnd);
+                wv_for_toggle.show(
+                    current_preview_gen(),
+                    hwnd,
+                    path,
+                    vp_rect,
+                    target,
+                    Box::new(|_, _| {}),
+                );
+                return;
             }
         }
+
+        if show_code {
+            ql.set_view_mode(ViewMode::Code as i32);
+        } else {
+            let restored = *last_mode_for_toggle.lock().unwrap();
+            ql.set_view_mode(restored as i32);
+        }
+        ql.invoke_reset_scroll();
     });
 
     let ql_weak_on_close = quicklook_win.as_weak();
+    let host_for_kbd_close = preview_host.clone();
+    let wv_for_kbd_close = webview_host.clone();
+    let last_path_kbd_close = Arc::clone(&last_applied_path);
+    let smooth_kbd_close = Arc::clone(&smooth_scroll_remaining);
     set_on_close(move || {
+        next_preview_gen();
+        *last_path_kbd_close.lock().unwrap() = None;
+        host_for_kbd_close.hide();
+        wv_for_kbd_close.hide();
         let ql_weak_inner = ql_weak_on_close.clone();
+        let smooth_inner = Arc::clone(&smooth_kbd_close);
         let _ = slint::invoke_from_event_loop(move || {
+            reset_smooth_scroll(&smooth_inner);
+            if let Some(hwnd) = get_quicklook_hwnd() {
+                ensure_quicklook_noactivate(hwnd);
+            }
             if let Some(ql) = ql_weak_inner.upgrade() {
+                clear_quicklook_ui_state(&ql);
                 ql.hide().ok();
             }
+            restore_explorer_focus_if_needed();
         });
     });
 
-    let curr_path_for_trigger = Arc::clone(&current_viewed_path);
-    let code_src_for_trigger = Arc::clone(&current_code_source);
-    let size_svc_for_trigger = Arc::clone(&size_service);
-    set_on_trigger(move |path| {
-        let path_clone = path.clone();
-        if let Ok(mut lock) = curr_path_for_trigger.lock() {
-            *lock = Some(path_clone.clone());
-        }
-        let ql_weak_inner = ql_weak.clone();
-        let code_src_inner = Arc::clone(&code_src_for_trigger);
-        let size_svc_inner = Arc::clone(&size_svc_for_trigger);
+    // Фоновый STA-воркер загрузки превью (P1) + коллбэк применения в UI
+    let worker_slot: Arc<Mutex<Option<PreviewWorker>>> = Arc::new(Mutex::new(None));
+    let worker_slot_for_cb = Arc::clone(&worker_slot);
+    let ql_weak_worker = ql_weak.clone();
+    let host_for_worker = preview_host.clone();
+    let wv_for_worker = webview_host.clone();
+    let last_mode_worker = Arc::clone(&last_non_code_mode);
+    let page_state_worker = Arc::clone(&page_state);
+    let wv_pair_worker = Arc::clone(&webview_pair_state);
+    let prev_fg_worker = Arc::clone(&prev_foreground_hwnd);
+    let last_path_worker = Arc::clone(&last_applied_path);
+    let smooth_worker = Arc::clone(&smooth_scroll_remaining);
+
+    let preview_worker = PreviewWorker::start(Arc::clone(&size_service), move |gen, preview| {
+        let ql_weak_inner = ql_weak_worker.clone();
+        let host_inner = host_for_worker.clone();
+        let wv_inner = wv_for_worker.clone();
+        let worker_slot_inner = Arc::clone(&worker_slot_for_cb);
+        let last_mode_inner = Arc::clone(&last_mode_worker);
+        let page_state_inner = Arc::clone(&page_state_worker);
+        let wv_pair_inner = Arc::clone(&wv_pair_worker);
+        let prev_fg_inner = Arc::clone(&prev_fg_worker);
+        let last_path_inner = Arc::clone(&last_path_worker);
+        let smooth_inner = Arc::clone(&smooth_worker);
+
         let _ = slint::invoke_from_event_loop(move || {
-            let active_hwnd = unsafe { GetForegroundWindow() };
-            if let Some(ql) = ql_weak_inner.upgrade() {
-                let fx = explorer_fx::get_config();
-                apply_theme_to_quicklook(&ql, &fx.theme_mode);
+            if gen != current_preview_gen() || !quick_look::keyboard_hook::is_quicklook_open() {
+                return;
+            }
+            let Some(ql) = ql_weak_inner.upgrade() else {
+                return;
+            };
 
-                let preview = quick_look::load_file_preview_with_service(&path_clone, Some(&size_svc_inner));
+            let fx = explorer_fx::get_config();
+            apply_theme_to_quicklook(&ql, &fx.theme_mode);
 
-                if !preview.raw_text.is_empty() {
-                    *code_src_inner.lock().unwrap() = Some((
-                        preview.raw_text.clone(),
-                        preview.code_ext.clone(),
-                        preview.file_name.clone(),
-                    ));
-                } else {
-                    *code_src_inner.lock().unwrap() = None;
-                }
+            if preview.view_mode != ViewMode::Code {
+                *last_mode_inner.lock().unwrap() = preview.view_mode;
+            }
+            *page_state_inner.lock().unwrap() = (
+                preview.pagination_kind,
+                preview.page_index,
+                preview.page_count,
+            );
+            *wv_pair_inner.lock().unwrap() = (
+                preview.webview_content.clone(),
+                preview.alt_code_webview.clone(),
+            );
 
-                ql.set_image_actual_size(false);
-                ql.set_code_search_visible(false);
-                ql.set_code_search_query("".into());
+            let is_same_file_page_flip = preview.pagination_kind != PaginationKind::None
+                && last_path_inner.lock().unwrap().as_deref() == Some(preview.file_path.as_str());
 
-                ql.set_file_name(preview.file_name.into());
-                ql.set_file_path(preview.file_path.into());
-                ql.set_file_size(preview.file_size.into());
-                ql.set_metadata_badge(preview.metadata_badge.into());
-                ql.set_file_icon(preview.file_icon.into());
-                ql.set_view_mode(preview.view_mode as i32);
-
-                if let Some(img) = preview.image {
-                    ql.set_image_preview(img);
+            if is_same_file_page_flip {
+                // Перелистывание страницы того же документа/таблицы/кода: обновляем содержимое на месте,
+                // не трогая окно, позицию и фокус Проводника!
+                if let Some(img_raw) = preview.image {
+                    ql.set_image_preview(raw_to_slint_image(img_raw));
                 }
                 ql.set_image_width(preview.image_width as i32);
                 ql.set_image_height(preview.image_height as i32);
-                ql.set_has_transparency(preview.has_transparency);
-
-                ql.set_code_lines(to_slint_code_lines(preview.code_lines));
-                ql.set_code_language(preview.code_language.into());
-                ql.set_code_stats(preview.code_stats.into());
-
-                ql.set_zip_summary(preview.zip_summary.into());
-                let zip_items: Vec<ZipEntryItem> = preview
-                    .zip_entries
-                    .into_iter()
-                    .map(|e| ZipEntryItem {
-                        name: e.name.into(),
-                        size: e.size_formatted.into(),
-                        is_dir: e.is_dir,
-                    })
-                    .collect();
-                ql.set_zip_entries(ModelRc::new(VecModel::from(zip_items)));
-
-                ql.set_folder_items_count(preview.folder_items_count as i32);
-                ql.set_folder_total_size(preview.folder_total_size.into());
-                ql.set_folder_tag(preview.folder_tag.into());
-                ql.set_folder_details(preview.folder_details.into());
-
-                ql.set_media_title(preview.media_title.into());
-                ql.set_media_info(preview.media_info.into());
-                ql.set_action_button_text(preview.action_button_text.into());
-
-                ql.show().ok();
-
-                let work_rect = get_work_area_for_window(active_hwnd);
-                let (target_w, target_h) = match preview.view_mode {
-                    ViewMode::Image | ViewMode::Pdf if preview.image_width > 0 && preview.image_height > 0 => {
-                        calculate_adaptive_window_size(preview.image_width, preview.image_height, work_rect)
+                ql.set_page_index(preview.page_index as i32);
+                ql.set_page_count(preview.page_count as i32);
+                ql.set_metadata_badge(preview.metadata_badge.into());
+                if !preview.code_lines.is_empty() {
+                    ql.set_code_lines(to_slint_code_lines(preview.code_lines));
+                    ql.set_code_stats(preview.code_stats.into());
+                }
+                ql.set_show_source_code(false);
+                if let Some(wv_content) = preview.webview_content {
+                    if let Some(hwnd) = get_quicklook_hwnd() {
+                        let vp_rect = viewport_screen_rect(hwnd);
+                        wv_inner.show(
+                            gen,
+                            hwnd,
+                            PathBuf::from(&preview.file_path),
+                            vp_rect,
+                            wv_content,
+                            Box::new(|_, _| {}),
+                        );
                     }
-                    ViewMode::Code => (840, 590),
-                    ViewMode::Generic | ViewMode::Media => (640, 440),
-                    _ => (780, 530),
-                };
+                } else {
+                    ql.invoke_reset_scroll();
+                }
+                ql.window().request_redraw();
+                return;
+            }
 
-                if let Some(hwnd) = get_quicklook_hwnd() {
-                    set_quicklook_hwnd_for_mouse(hwnd);
-                    let is_dark = detect_system_theme(&fx.theme_mode).is_dark;
-                    apply_window_styling_and_position(hwnd, target_w, target_h, work_rect, is_dark);
+            *last_path_inner.lock().unwrap() = Some(preview.file_path.clone());
+            reset_smooth_scroll(&smooth_inner);
+
+            let prev_fg_val = *prev_fg_inner.lock().unwrap();
+            let prev_fg = HWND(prev_fg_val as *mut _);
+            let ref_hwnd = if !prev_fg.0.is_null() {
+                prev_fg
+            } else {
+                // SAFETY: GetForegroundWindow безопасен.
+                unsafe { GetForegroundWindow() }
+            };
+            let work_rect = get_work_area_for_window(ref_hwnd);
+
+            let file_path_buf = PathBuf::from(&preview.file_path);
+            let use_native_host = preview.use_native_host;
+            let webview_content = preview.webview_content.clone();
+            let view_mode = preview.view_mode;
+            let img_w = preview.image_width;
+            let img_h = preview.image_height;
+
+            apply_preview_to_ui(&ql, preview);
+
+            // Гарантируем WS_EX_NOACTIVATE до первого показа окна
+            if let Some(hwnd) = get_quicklook_hwnd() {
+                ensure_quicklook_noactivate(hwnd);
+                set_quicklook_hwnd_for_mouse(hwnd);
+                set_quicklook_hwnd_for_kbd(hwnd);
+            }
+
+            ql.show().ok();
+
+            let (target_w, target_h) = match view_mode {
+                ViewMode::Image | ViewMode::Pdf if img_w > 0 && img_h > 0 => {
+                    calculate_adaptive_window_size(img_w, img_h, work_rect)
+                }
+                ViewMode::Code | ViewMode::Document => (840, 590),
+                ViewMode::NativeHost | ViewMode::WebView => (900, 650),
+                ViewMode::Generic | ViewMode::Media => (640, 440),
+                _ => (780, 530),
+            };
+
+            if let Some(hwnd) = get_quicklook_hwnd() {
+                ensure_quicklook_noactivate(hwnd);
+                install_quicklook_wheel_subclass(hwnd);
+                set_quicklook_hwnd_for_mouse(hwnd);
+                set_quicklook_hwnd_for_kbd(hwnd);
+
+                let is_dark = detect_system_theme(&fx.theme_mode).is_dark;
+                apply_window_styling_and_position(hwnd, target_w, target_h, work_rect, is_dark);
+
+                // Страховка на самом первом показе: возвращаем фокус Проводнику, если winit перехватил его
+                // SAFETY: GetForegroundWindow и SetForegroundWindow безопасны для валидных HWND.
+                unsafe {
+                    if GetForegroundWindow() == hwnd && !prev_fg.0.is_null() && prev_fg != hwnd {
+                        let _ = SetForegroundWindow(prev_fg);
+                    }
+                }
+
+                // После безопасного неактивного показа снимаем WS_EX_NOACTIVATE,
+                // чтобы тачпад Synaptics (SynTPEnh) и клики мышью видели окно QuickLook.
+                clear_quicklook_noactivate(hwnd);
+
+                if use_native_host {
+                    wv_inner.hide();
+                    let vp_rect = viewport_screen_rect(hwnd);
+                    let w_slot = Arc::clone(&worker_slot_inner);
+                    host_inner.show(
+                        gen,
+                        hwnd,
+                        file_path_buf,
+                        vp_rect,
+                        Box::new(move |failed_gen, failed_path| {
+                            if let Some(w) = w_slot.lock().unwrap().as_ref() {
+                                w.request_office_fallback(failed_gen, failed_path);
+                            }
+                        }),
+                    );
+                } else if let Some(wv_c) = webview_content {
+                    host_inner.hide();
+                    let vp_rect = viewport_screen_rect(hwnd);
+                    let w_slot = Arc::clone(&worker_slot_inner);
+                    let ql_weak_wv_fail = ql_weak_inner.clone();
+                    wv_inner.show(
+                        gen,
+                        hwnd,
+                        file_path_buf,
+                        vp_rect,
+                        wv_c,
+                        Box::new(move |failed_gen, failed_path| {
+                            let ql_w = ql_weak_wv_fail.clone();
+                            let ws = Arc::clone(&w_slot);
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if failed_gen != current_preview_gen() {
+                                    return;
+                                }
+                                if let Some(ql_win) = ql_w.upgrade() {
+                                    if ql_win.get_code_lines().row_count() > 0 {
+                                        ql_win.set_view_mode(ViewMode::Code as i32);
+                                        ql_win.window().request_redraw();
+                                        return;
+                                    }
+                                    if ql_win.get_doc_blocks().row_count() > 0 {
+                                        ql_win.set_view_mode(ViewMode::Document as i32);
+                                        ql_win.window().request_redraw();
+                                        return;
+                                    }
+                                }
+                                if let Some(w) = ws.lock().unwrap().as_ref() {
+                                    w.request_file(failed_gen, failed_path);
+                                }
+                            });
+                        }),
+                    );
+                } else {
+                    host_inner.hide();
+                    wv_inner.hide();
                 }
             }
         });
+    });
+    *worker_slot.lock().unwrap() = Some(preview_worker.clone());
+
+    let last_page_flip = Arc::new(Mutex::new(std::time::Instant::now() - std::time::Duration::from_secs(1)));
+
+    let curr_path_prev_page = Arc::clone(&current_viewed_path);
+    let page_state_prev = Arc::clone(&page_state);
+    let worker_prev_page = preview_worker.clone();
+    let flip_prev_guard = Arc::clone(&last_page_flip);
+    let ql_weak_prev_page = quicklook_win.as_weak();
+    quicklook_win.on_prev_page(move || {
+        {
+            let mut last = flip_prev_guard.lock().unwrap();
+            if last.elapsed() < std::time::Duration::from_millis(160) {
+                return;
+            }
+            *last = std::time::Instant::now();
+        }
+        let target = {
+            let mut st = page_state_prev.lock().unwrap();
+            if st.2 > 1 && st.1 > 0 {
+                st.1 -= 1;
+                Some((st.0, st.1))
+            } else {
+                None
+            }
+        };
+        if let Some((kind, new_idx)) = target {
+            if let Some(ql) = ql_weak_prev_page.upgrade() {
+                ql.set_page_index(new_idx as i32);
+            }
+            if let Some(path) = curr_path_prev_page.lock().unwrap().clone() {
+                let gen = next_preview_gen();
+                match kind {
+                    PaginationKind::PdfWinRt => worker_prev_page.request_pdf_page(gen, path, new_idx),
+                    PaginationKind::Code => worker_prev_page.request_text_page(gen, path, new_idx),
+                    PaginationKind::Csv => worker_prev_page.request_csv_page(gen, path, new_idx),
+                    PaginationKind::Xlsx => worker_prev_page.request_xlsx_page(gen, path, new_idx),
+                    PaginationKind::None => {}
+                }
+            }
+        }
+    });
+
+    let curr_path_next_page = Arc::clone(&current_viewed_path);
+    let page_state_next = Arc::clone(&page_state);
+    let worker_next_page = preview_worker.clone();
+    let flip_next_guard = Arc::clone(&last_page_flip);
+    let ql_weak_next_page = quicklook_win.as_weak();
+    quicklook_win.on_next_page(move || {
+        {
+            let mut last = flip_next_guard.lock().unwrap();
+            if last.elapsed() < std::time::Duration::from_millis(160) {
+                return;
+            }
+            *last = std::time::Instant::now();
+        }
+        let target = {
+            let mut st = page_state_next.lock().unwrap();
+            if st.2 > 1 && st.1 + 1 < st.2 {
+                st.1 += 1;
+                Some((st.0, st.1))
+            } else {
+                None
+            }
+        };
+        if let Some((kind, new_idx)) = target {
+            if let Some(ql) = ql_weak_next_page.upgrade() {
+                ql.set_page_index(new_idx as i32);
+            }
+            if let Some(path) = curr_path_next_page.lock().unwrap().clone() {
+                let gen = next_preview_gen();
+                match kind {
+                    PaginationKind::PdfWinRt => worker_next_page.request_pdf_page(gen, path, new_idx),
+                    PaginationKind::Code => worker_next_page.request_text_page(gen, path, new_idx),
+                    PaginationKind::Csv => worker_next_page.request_csv_page(gen, path, new_idx),
+                    PaginationKind::Xlsx => worker_next_page.request_xlsx_page(gen, path, new_idx),
+                    PaginationKind::None => {}
+                }
+            }
+        }
+    });
+
+    let curr_path_for_trigger = Arc::clone(&current_viewed_path);
+    let prev_fg_trigger = Arc::clone(&prev_foreground_hwnd);
+    let host_for_trigger = preview_host.clone();
+    let wv_for_trigger = webview_host.clone();
+    let worker_for_trigger = preview_worker.clone();
+    set_on_trigger(move |path| {
+        let gen = next_preview_gen();
+        // SAFETY: Запоминаем активное окно Проводника до показа QuickLook.
+        let fg = unsafe { GetForegroundWindow() };
+        let ql_hwnd_opt = get_quicklook_hwnd();
+        if !fg.0.is_null() && ql_hwnd_opt != Some(fg) && !is_our_quicklook_window(fg) {
+            *prev_fg_trigger.lock().unwrap() = fg.0 as isize;
+            set_last_explorer_hwnd(fg);
+        }
+
+        if let Ok(mut lock) = curr_path_for_trigger.lock() {
+            *lock = Some(path.clone());
+        }
+        host_for_trigger.hide();
+        wv_for_trigger.hide();
+        worker_for_trigger.request_file(gen, path);
     });
 
     {
@@ -397,12 +709,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let ql_weak_mouse_close = quicklook_win.as_weak();
+    let host_for_mouse_close = preview_host.clone();
+    let wv_for_mouse_close = webview_host.clone();
+    let last_path_mouse_close = Arc::clone(&last_applied_path);
+    let smooth_mouse_close = Arc::clone(&smooth_scroll_remaining);
     set_on_mouse_close(move || {
+        next_preview_gen();
+        *last_path_mouse_close.lock().unwrap() = None;
+        host_for_mouse_close.hide();
+        wv_for_mouse_close.hide();
         let ql_weak_inner = ql_weak_mouse_close.clone();
+        let smooth_inner = Arc::clone(&smooth_mouse_close);
         let _ = slint::invoke_from_event_loop(move || {
+            reset_smooth_scroll(&smooth_inner);
+            if let Some(hwnd) = get_quicklook_hwnd() {
+                ensure_quicklook_noactivate(hwnd);
+            }
             if let Some(ql) = ql_weak_inner.upgrade() {
+                clear_quicklook_ui_state(&ql);
                 ql.hide().ok();
             }
+        });
+    });
+
+    let ql_weak_mouse_wheel = quicklook_win.as_weak();
+    let smooth_wheel = Arc::clone(&smooth_scroll_remaining);
+    set_on_mouse_wheel(move |delta| {
+        let ql_weak_inner = ql_weak_mouse_wheel.clone();
+        let smooth_inner = Arc::clone(&smooth_wheel);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ql) = ql_weak_inner.upgrade() else {
+                return;
+            };
+            // Для PDF в режиме «По окну» — мгновенное перелистывание без инерции
+            if ql.get_view_mode() == ViewMode::Pdf as i32 && !ql.get_image_actual_size() {
+                ql.invoke_scroll_wheel(if delta < 0 { -1.0 } else { 1.0 });
+                ql.window().request_redraw();
+                return;
+            }
+
+            let add = (delta as f32 / 120.0) * 64.0;
+            {
+                let mut rem = smooth_inner.lock().unwrap();
+                *rem = (*rem + add).clamp(-960.0, 960.0);
+            }
+            ensure_smooth_scroll_timer(ql_weak_inner, smooth_inner);
         });
     });
 
@@ -425,7 +776,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(ui) = set_weak.upgrade() {
                 let q = ui.get_folder_search_query().to_string();
                 let tf = ui.get_folder_tag_filter().to_string();
-                refresh_folders_in_settings(&ui, &reg, &q, &tf);
+                let itf = ui.get_item_type_filter();
+                refresh_folders_in_settings(&ui, &reg, &q, &tf, itf);
             }
         });
     }
@@ -445,10 +797,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let reg_clone = Arc::clone(&registry_rc);
         let set_weak = settings_win.as_weak();
-        settings_win.on_folder_filter_changed(move |query, tag_filter| {
+        settings_win.on_folder_filter_changed(move |query, tag_filter, type_filter| {
             if let Some(ui) = set_weak.upgrade() {
                 let reg = reg_clone.lock().unwrap();
-                refresh_folders_in_settings(&ui, &reg, query.as_str(), tag_filter.as_str());
+                refresh_folders_in_settings(
+                    &ui,
+                    &reg,
+                    query.as_str(),
+                    tag_filter.as_str(),
+                    type_filter,
+                );
             }
         });
     }
@@ -495,7 +853,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let reg = reg_arc.lock().unwrap();
                         let q = ui.get_folder_search_query().to_string();
                         let tf = ui.get_folder_tag_filter().to_string();
-                        refresh_folders_in_settings(&ui, &reg, &q, &tf);
+                        let itf = ui.get_item_type_filter();
+                        refresh_folders_in_settings(&ui, &reg, &q, &tf, itf);
                         sync_fx_to_settings_ui(&ui, &explorer_fx::get_config());
                     }
                 });
@@ -530,9 +889,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    settings_win.on_autostart_toggled(|enabled| {
-        let _ = set_autostart_enabled(enabled);
-    });
+    {
+        let set_weak_auto = settings_win.as_weak();
+        settings_win.on_autostart_toggled(move |enabled| {
+            if let Err(e) = set_autostart_enabled(enabled) {
+                log_app(&format!("Failed to set autostart={}: {}", enabled, e));
+            }
+            if let Some(ui) = set_weak_auto.upgrade() {
+                ui.set_autostart_enabled(is_autostart_enabled());
+            }
+        });
+    }
+
+    {
+        let set_weak_tab = settings_win.as_weak();
+        settings_win.on_tab_changed(move |tab| {
+            if tab == 3 {
+                if let Some(ui) = set_weak_tab.upgrade() {
+                    ui.set_autostart_enabled(is_autostart_enabled());
+                }
+            }
+        });
+    }
 
     settings_win.on_quicklook_toggled(|enabled| {
         set_quicklook_enabled(enabled);
@@ -682,15 +1060,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                         let q = ui.get_folder_search_query().to_string();
                         let tf = ui.get_folder_tag_filter().to_string();
-                        refresh_folders_in_settings(&ui, &reg, &q, &tf);
+                        let itf = ui.get_item_type_filter();
+                        refresh_folders_in_settings(&ui, &reg, &q, &tf, itf);
                         refresh_tags_in_settings(&ui, &store);
+                        ui.set_autostart_enabled(is_autostart_enabled());
                         sync_fx_to_settings_ui(&ui, &fx);
                         ui.show().ok();
 
-                        if let Ok(hwnd) = unsafe { FindWindowW(None, w!("Параметры ExplorerTags")) } {
+                        if let Ok(hwnd) = unsafe { FindWindowW(None, w!("Параметры ExplorerVision")) } {
                             if !hwnd.0.is_null() {
                                 let is_dark = detect_system_theme(&fx.theme_mode).is_dark;
                                 apply_dwm_dark_flag(hwnd, is_dark);
+                                ensure_settings_window_visible_and_repainted(&ui, hwnd);
                             }
                         }
                     }
@@ -741,6 +1122,294 @@ fn reconcile_registry_paths(registry: &mut FolderRegistry) -> bool {
         let _ = registry.save();
     }
     changed
+}
+
+fn raw_to_slint_image(raw: RawImageData) -> slint::Image {
+    let buffer = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        &raw.rgba,
+        raw.width,
+        raw.height,
+    );
+    if raw.premultiplied {
+        slint::Image::from_rgba8_premultiplied(buffer)
+    } else {
+        slint::Image::from_rgba8(buffer)
+    }
+}
+
+fn clear_quicklook_ui_state(ql: &QuickLookWindow) {
+    ql.set_view_mode(ViewMode::WebView as i32);
+    ql.set_loading_message("".into());
+    ql.set_image_preview(slint::Image::default());
+    ql.set_image_width(0);
+    ql.set_image_height(0);
+    ql.set_page_index(0);
+    ql.set_page_count(0);
+    ql.set_can_toggle_code(false);
+    ql.set_show_source_code(false);
+    ql.set_code_lines(ModelRc::new(VecModel::from(Vec::<HighlightLine>::new())));
+    ql.set_doc_blocks(ModelRc::new(VecModel::from(Vec::<DocBlock>::new())));
+    ql.set_zip_entries(ModelRc::new(VecModel::from(Vec::<ZipEntryItem>::new())));
+    ql.window().request_redraw();
+}
+
+fn apply_preview_to_ui(ql: &QuickLookWindow, preview: FilePreviewData) {
+    ql.set_image_actual_size(false);
+    ql.set_show_source_code(false);
+    ql.invoke_reset_scroll();
+
+    ql.set_file_name(preview.file_name.into());
+    ql.set_file_path(preview.file_path.into());
+    ql.set_file_size(preview.file_size.into());
+    ql.set_metadata_badge(preview.metadata_badge.into());
+    ql.set_file_icon(preview.file_icon.into());
+
+    if let Some(icon_raw) = preview.file_icon_image {
+        ql.set_file_icon_image(raw_to_slint_image(icon_raw));
+        ql.set_has_file_icon_image(true);
+    } else {
+        ql.set_has_file_icon_image(false);
+    }
+
+    if let Some(app_raw) = preview.open_app_icon {
+        ql.set_open_app_icon(raw_to_slint_image(app_raw));
+        ql.set_has_open_app_icon(true);
+    } else {
+        ql.set_has_open_app_icon(false);
+    }
+
+    ql.set_view_mode(preview.view_mode as i32);
+
+    if let Some(img_raw) = preview.image {
+        ql.set_image_preview(raw_to_slint_image(img_raw));
+    }
+    ql.set_image_width(preview.image_width as i32);
+    ql.set_image_height(preview.image_height as i32);
+    ql.set_has_transparency(preview.has_transparency);
+    ql.set_page_index(preview.page_index as i32);
+    ql.set_page_count(preview.page_count as i32);
+
+    ql.set_code_lines(to_slint_code_lines(preview.code_lines));
+    ql.set_code_language(preview.code_language.into());
+    ql.set_code_stats(preview.code_stats.into());
+
+    let doc_items: Vec<DocBlock> = preview
+        .doc_blocks
+        .into_iter()
+        .map(|b| DocBlock {
+            kind: b.kind as i32,
+            text: b.text.into(),
+            prefix: b.prefix.into(),
+            indent: b.indent_level as i32,
+        })
+        .collect();
+    ql.set_doc_blocks(ModelRc::new(VecModel::from(doc_items)));
+    ql.set_can_toggle_code(preview.can_toggle_code);
+    ql.set_toggle_preview_label(preview.toggle_preview_label.into());
+
+    ql.set_zip_summary(preview.zip_summary.into());
+    let zip_items: Vec<ZipEntryItem> = preview
+        .zip_entries
+        .into_iter()
+        .map(|e| ZipEntryItem {
+            name: e.name.into(),
+            size: e.size_formatted.into(),
+            is_dir: e.is_dir,
+        })
+        .collect();
+    ql.set_zip_entries(ModelRc::new(VecModel::from(zip_items)));
+
+    ql.set_folder_items_count(preview.folder_items_count as i32);
+    ql.set_folder_total_size(preview.folder_total_size.into());
+    ql.set_folder_tag(preview.folder_tag.into());
+    ql.set_folder_details(preview.folder_details.into());
+
+    ql.set_media_title(preview.media_title.into());
+    ql.set_media_info(preview.media_info.into());
+    ql.set_action_button_text(preview.action_button_text.into());
+}
+
+thread_local! {
+    static SMOOTH_SCROLL_TIMER: std::cell::RefCell<Option<slint::Timer>> = const { std::cell::RefCell::new(None) };
+}
+
+fn reset_smooth_scroll(remaining: &Arc<Mutex<f32>>) {
+    *remaining.lock().unwrap() = 0.0;
+    SMOOTH_SCROLL_TIMER.with(|cell| {
+        if let Some(t) = cell.borrow().as_ref() {
+            t.stop();
+        }
+    });
+}
+
+fn ensure_smooth_scroll_timer(
+    ql_weak: slint::Weak<QuickLookWindow>,
+    remaining: Arc<Mutex<f32>>,
+) {
+    SMOOTH_SCROLL_TIMER.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let timer = slot.get_or_insert_with(slint::Timer::default);
+        if timer.running() {
+            return;
+        }
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(16),
+            move || {
+                let Some(ql) = ql_weak.upgrade() else {
+                    *remaining.lock().unwrap() = 0.0;
+                    SMOOTH_SCROLL_TIMER.with(|c| {
+                        if let Some(t) = c.borrow().as_ref() {
+                            t.stop();
+                        }
+                    });
+                    return;
+                };
+                let step = {
+                    let mut rem = remaining.lock().unwrap();
+                    if rem.abs() < 0.6 {
+                        let s = *rem;
+                        *rem = 0.0;
+                        SMOOTH_SCROLL_TIMER.with(|c| {
+                            if let Some(t) = c.borrow().as_ref() {
+                                t.stop();
+                            }
+                        });
+                        s
+                    } else {
+                        let s = *rem * 0.28;
+                        *rem -= s;
+                        s
+                    }
+                };
+                if step.abs() > 0.01 {
+                    ql.invoke_scroll_wheel(step);
+                    ql.window().request_redraw();
+                }
+            },
+        );
+    });
+}
+
+fn restore_explorer_focus_if_needed() {
+    // SAFETY: Проверка текущего активного окна и возврат фокуса Проводнику при закрытии QuickLook.
+    unsafe {
+        let fg = GetForegroundWindow();
+        if is_our_quicklook_window(fg) {
+            let exp = get_last_explorer_hwnd();
+            if !exp.0.is_null() {
+                let _ = SetForegroundWindow(exp);
+            }
+        }
+    }
+}
+
+static ORIG_QL_WNDPROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static SUBCLASSED_QL_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+fn install_quicklook_wheel_subclass(hwnd: HWND) {
+    let raw = hwnd.0 as isize;
+    if raw == 0 || SUBCLASSED_QL_HWND.load(std::sync::atomic::Ordering::Acquire) == raw {
+        return;
+    }
+    // SAFETY: Подменяем WndProc собственного окна QuickLook для перехвата WM_MOUSEWHEEL / WM_VSCROLL
+    // (включая тачпад Synaptics SynTPEnh, который обходит WH_MOUSE_LL).
+    unsafe {
+        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ql_wheel_wnd_proc as *const () as isize);
+        if prev != 0 {
+            ORIG_QL_WNDPROC.store(prev, std::sync::atomic::Ordering::Release);
+            SUBCLASSED_QL_HWND.store(raw, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+unsafe extern "system" fn ql_wheel_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    const WM_KEYDOWN_WIN: u32 = 0x0100;
+    const WM_MOUSEWHEEL_WIN: u32 = 0x020A;
+    const WM_POINTERWHEEL_WIN: u32 = 0x024E;
+    const WM_VSCROLL_WIN: u32 = 0x0115;
+
+    if msg == WM_KEYDOWN_WIN
+        && (wparam.0 == 0x20 || wparam.0 == 0x1B)
+        && is_quicklook_open()
+    {
+        trigger_quicklook_close_from_window();
+        return LRESULT(0);
+    }
+
+    if msg == WM_MOUSEWHEEL_WIN || msg == WM_POINTERWHEEL_WIN {
+        let delta = ((wparam.0 >> 16) as u16) as i16;
+        dispatch_mouse_wheel(delta);
+        return LRESULT(0);
+    }
+
+    if msg == WM_VSCROLL_WIN {
+        let code = (wparam.0 & 0xFFFF) as u32;
+        let delta: i16 = match code {
+            0 /* SB_LINEUP */ => 120,
+            1 /* SB_LINEDOWN */ => -120,
+            2 /* SB_PAGEUP */ => 360,
+            3 /* SB_PAGEDOWN */ => -360,
+            _ => 0,
+        };
+        if delta != 0 {
+            dispatch_mouse_wheel(delta);
+            return LRESULT(0);
+        }
+    }
+
+    let orig_raw = ORIG_QL_WNDPROC.load(std::sync::atomic::Ordering::Acquire);
+    if orig_raw != 0 {
+        // SAFETY: `orig_raw` — оригинальная WndProc окна QuickLook, сохранённая из SetWindowLongPtrW.
+        let orig_proc: WNDPROC = unsafe { std::mem::transmute(orig_raw) };
+        // SAFETY: Передача необработанных сообщений оригинальной WndProc.
+        return unsafe { CallWindowProcW(orig_proc, hwnd, msg, wparam, lparam) };
+    }
+    LRESULT(0)
+}
+
+fn ensure_quicklook_noactivate(hwnd: HWND) {
+    // SAFETY: Добавление WS_EX_NOACTIVATE на собственное окно QuickLook.
+    unsafe {
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let flag = WS_EX_NOACTIVATE.0 as isize;
+        if (ex_style & flag) == 0 {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | flag);
+        }
+    }
+}
+
+fn clear_quicklook_noactivate(hwnd: HWND) {
+    // SAFETY: Снятие WS_EX_NOACTIVATE после безопасного показа окна, чтобы тачпад и клики работали.
+    unsafe {
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let flag = WS_EX_NOACTIVATE.0 as isize;
+        if (ex_style & flag) != 0 {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style & !flag);
+        }
+    }
+}
+
+fn viewport_screen_rect(hwnd: HWND) -> RECT {
+    // SAFETY: Запрос границ окна и DPI для расчёта области контента под шапкой.
+    unsafe {
+        let mut rc = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rc);
+        let dpi = GetDpiForWindow(hwnd);
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+        let header_px = (42.0 * scale).round() as i32 + 1;
+        RECT {
+            left: rc.left + 1,
+            top: rc.top + header_px,
+            right: (rc.right - 1).max(rc.left + 2),
+            bottom: (rc.bottom - 1).max(rc.top + header_px + 1),
+        }
+    }
 }
 
 fn to_slint_code_lines(lines: Vec<quick_look::HighlightLineData>) -> ModelRc<HighlightLine> {
@@ -814,12 +1483,21 @@ fn refresh_folders_in_settings(
     registry: &FolderRegistry,
     search_query: &str,
     tag_filter: &str,
+    item_type_filter: i32,
 ) {
     let q = search_query.trim().to_lowercase();
     let tf = tag_filter.trim();
     let mut entries = Vec::new();
 
     for r in registry.all() {
+        let is_dir = r.is_dir.unwrap_or(true);
+        if item_type_filter == 1 && !is_dir {
+            continue;
+        }
+        if item_type_filter == 2 && is_dir {
+            continue;
+        }
+
         let tags_display = r.display_tags();
         let path_str = r.path.to_string_lossy().to_string();
 
@@ -849,6 +1527,7 @@ fn refresh_folders_in_settings(
             tag: tags_display.into(),
             updated_at: date_str.into(),
             size_text: size_text.into(),
+            is_dir,
         });
     }
     ui.set_folders_list(ModelRc::new(VecModel::from(entries)));
@@ -955,7 +1634,7 @@ fn load_ico_as_slint_image(ico_path: &Path) -> Option<slint::Image> {
 
 fn get_quicklook_hwnd() -> Option<HWND> {
     unsafe {
-        if let Ok(hwnd) = FindWindowW(None, w!("ExplorerTags QuickLook")) {
+        if let Ok(hwnd) = FindWindowW(None, w!("ExplorerVision QuickLook")) {
             if !hwnd.0.is_null() {
                 return Some(hwnd);
             }
@@ -1068,5 +1747,82 @@ fn apply_window_styling_and_position(
             final_h,
             SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
+    }
+}
+
+fn clamp_rect_to_work_area(rect: RECT, work: RECT) -> (i32, i32) {
+    let w = (rect.right - rect.left).max(1);
+    let h = (rect.bottom - rect.top).max(1);
+    let max_x = (work.right - w).max(work.left);
+    let max_y = (work.bottom - h).max(work.top);
+    (rect.left.clamp(work.left, max_x), rect.top.clamp(work.top, max_y))
+}
+
+fn ensure_settings_window_visible_and_repainted(ui: &SettingsWindow, hwnd: HWND) {
+    unsafe {
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_ok() {
+            let work = get_work_area_for_window(hwnd);
+            let (new_x, new_y) = clamp_rect_to_work_area(rect, work);
+            if new_x != rect.left || new_y != rect.top {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    new_x,
+                    new_y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    let sz = ui.window().size();
+    if sz.width > 0 && sz.height > 0 {
+        ui.window()
+            .set_size(slint::PhysicalSize::new(sz.width, sz.height + 1));
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(16), move || {
+            if let Some(w) = weak.upgrade() {
+                w.window().set_size(sz);
+                w.window().request_redraw();
+            }
+        });
+    } else {
+        ui.window().request_redraw();
+    }
+
+    unsafe {
+        let _ = RedrawWindow(
+            hwnd,
+            None,
+            None,
+            RDW_INVALIDATE | RDW_UPDATENOW | RDW_FRAME | RDW_ALLCHILDREN,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_clamp_rect_to_work_area_pulls_offscreen_window_back_inside() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        let offscreen = RECT {
+            left: 400,
+            top: 700,
+            right: 1180, // width 780
+            bottom: 1280, // height 580 -> bottom 248px below taskbar
+        };
+        let (x, y) = clamp_rect_to_work_area(offscreen, work);
+        assert_eq!(x, 400);
+        assert_eq!(y, 1032 - 580);
     }
 }

@@ -17,6 +17,7 @@ use crate::storage_lock::{atomic_write_bytes, NamedMutexGuard};
 use crate::tags_store::TagsStore;
 
 const SYMBOLS_MUTEX_NAME: &str = "Local\\ExplorerTagsSymbolsMutex";
+pub const CURRENT_SYMBOL_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeDebugInfo {
@@ -26,6 +27,8 @@ pub struct PeDebugInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StorageSymbolOffsets {
+    #[serde(default)]
+    pub schema_version: u32,
     pub pdb_id: String,
     pub cfs_get_size_rva: u32,
     pub recursive_prepare_rva: Option<u32>,
@@ -35,6 +38,8 @@ pub struct StorageSymbolOffsets {
     pub cfs_map_column_to_scid_rva: Option<u32>,
     pub cfs_get_details_ex_rva: Option<u32>,
     pub cfs_compare_ids_rva: Option<u32>,
+    #[serde(default)]
+    pub cfs_bind_to_object_rva: Option<u32>,
 }
 
 pub fn system_windows_storage_path() -> PathBuf {
@@ -51,7 +56,7 @@ pub fn load_cached_storage_offsets(expected_pdb_id: Option<&str>) -> Option<Stor
     let _guard = NamedMutexGuard::acquire(SYMBOLS_MUTEX_NAME, 3000);
     let content = fs::read_to_string(path).ok()?;
     let parsed: StorageSymbolOffsets = serde_json::from_str(&content).ok()?;
-    if parsed.cfs_get_size_rva == 0 {
+    if parsed.cfs_get_size_rva == 0 || parsed.schema_version < CURRENT_SYMBOL_SCHEMA_VERSION {
         return None;
     }
     if let Some(expected) = expected_pdb_id {
@@ -344,6 +349,7 @@ pub fn parse_storage_pdb_offsets(
     let mut map_col_scid = None;
     let mut get_details_ex = None;
     let mut compare_ids = None;
+    let mut bind_to_object = None;
 
     let mut syms = symbol_table.iter();
     while let Some(sym) = syms.next().map_err(|e| e.to_string())? {
@@ -395,6 +401,10 @@ pub fn parse_storage_pdb_offsets(
             && demangled.contains("CFSFolder::GetDetailsEx(")
         {
             get_details_ex.get_or_insert(rva_u32);
+        } else if name_raw.starts_with("?BindToObject@CFSFolder@@")
+            && demangled.contains("CFSFolder::BindToObject(")
+        {
+            bind_to_object.get_or_insert(rva_u32);
         } else if name_raw.starts_with("?CompareIDs@CFSFolder@@")
             && demangled.contains("CFSFolder::CompareIDs(")
             && !name_raw.contains("G")
@@ -415,6 +425,7 @@ pub fn parse_storage_pdb_offsets(
     };
 
     Ok(StorageSymbolOffsets {
+        schema_version: CURRENT_SYMBOL_SCHEMA_VERSION,
         pdb_id: pdb_id.to_string(),
         cfs_get_size_rva,
         recursive_prepare_rva: rec_prepare,
@@ -424,6 +435,7 @@ pub fn parse_storage_pdb_offsets(
         cfs_map_column_to_scid_rva: map_col_scid,
         cfs_get_details_ex_rva: get_details_ex,
         cfs_compare_ids_rva: compare_ids,
+        cfs_bind_to_object_rva: bind_to_object,
     })
 }
 
@@ -476,5 +488,29 @@ mod tests {
         assert!(offsets.cfs_map_column_to_scid_rva.is_some());
         assert!(offsets.cfs_get_details_ex_rva.is_some());
         assert!(offsets.cfs_compare_ids_rva.is_some());
+        assert!(offsets.cfs_bind_to_object_rva.is_some());
+    }
+
+    #[test]
+    fn test_cached_storage_offsets_rejects_old_schema_version() {
+        let legacy_json = r#"{
+            "pdb_id": "ABC123",
+            "cfs_get_size_rva": 100,
+            "cfs_get_details_ex_rva": 200
+        }"#;
+        let legacy: StorageSymbolOffsets = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.schema_version, 0);
+        assert!(legacy.schema_version < CURRENT_SYMBOL_SCHEMA_VERSION);
+        assert!(legacy.cfs_bind_to_object_rva.is_none());
+
+        let v2_json = r#"{
+            "schema_version": 2,
+            "pdb_id": "ABC123",
+            "cfs_get_size_rva": 100,
+            "cfs_bind_to_object_rva": 300
+        }"#;
+        let v2: StorageSymbolOffsets = serde_json::from_str(v2_json).unwrap();
+        assert_eq!(v2.schema_version, CURRENT_SYMBOL_SCHEMA_VERSION);
+        assert_eq!(v2.cfs_bind_to_object_rva, Some(300));
     }
 }

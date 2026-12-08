@@ -1,0 +1,248 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <!-- Точная геометрия вашей иконки (160x128): левая часть (папка) и правая часть (ярлык) -->
+    <path id="glyphFolder"
+          d="M 0 12 Q 0 0 12 0 H 60 L 78 18 H 119 L 64 73 L 119 128 H 12 Q 0 128 0 116 Z"/>
+    <path id="glyphTag"
+          d="M 84 73 L 139 18 H 148 Q 160 18 160 30 V 97 L 134 123 Z"/>
+
+    <!-- Вырез отверстия внутри ярлыка -->
+    <mask id="tagHoleMask">
+      <rect x="-10" y="-10" width="180" height="150" fill="#FFFFFF"/>
+      <circle cx="134" cy="56" r="11.5" fill="#000000"/>
+    </mask>
+
+    <!-- Фоновый глубокий градиент -->
+    <linearGradient id="abyssBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#05040A"/>
+      <stop offset="50%" stop-color="#0A0716"/>
+      <stop offset="100%" stop-color="#06050D"/>
+    </linearGradient>
+
+    <!-- Мягкое атмосферное освещение -->
+    <radialGradient id="auraLeft" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#7C3AED" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#4C1D95" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#4C1D95" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="auraRight" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#6D28D9" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0EA5E9" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#05040A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="diagonalSweep" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7C3AED" stop-opacity="0"/>
+      <stop offset="48%" stop-color="#7C3AED" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.05"/>
+    </linearGradient>
+
+    <!-- Деликатная микро-сетка Системы с затуханием к краям -->
+    <pattern id="sysGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#8B5CF6" stroke-opacity="0.16" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="gridFade" cx="52%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="gridMask">
+      <rect x="0" y="0" width="1600" height="900" fill="url(#gridFade)"/>
+    </mask>
+
+    <!-- Градиенты левого логотипа (точные оттенки вашей иконки + объём) -->
+    <linearGradient id="squircleChassis" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#170E2B"/>
+      <stop offset="60%" stop-color="#120B21"/>
+      <stop offset="100%" stop-color="#0B0616"/>
+    </linearGradient>
+    <linearGradient id="squircleRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6D3FC7"/>
+      <stop offset="50%" stop-color="#43247E"/>
+      <stop offset="100%" stop-color="#2D3D7A"/>
+    </linearGradient>
+    <linearGradient id="squircleGlass" x1="0%" y1="0%" x2="80%" y2="80%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.015"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="logoFolderFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8748FF"/>
+      <stop offset="55%" stop-color="#7B3FF2"/>
+      <stop offset="100%" stop-color="#652AD9"/>
+    </linearGradient>
+    <linearGradient id="logoTagFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#BB7CFF"/>
+      <stop offset="55%" stop-color="#A85CFF"/>
+      <stop offset="100%" stop-color="#8F3EE8"/>
+    </linearGradient>
+
+    <!-- Градиенты типографики -->
+    <linearGradient id="textExplorer" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <linearGradient id="textTags" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D8B4FE"/>
+      <stop offset="50%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+
+    <!-- Градиенты 3 обсидиановых пластин справа -->
+    <!-- Пластина 1 (дальняя — ледяной акцент Системы) -->
+    <linearGradient id="plateBackFolder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0E172A"/>
+      <stop offset="100%" stop-color="#060A14"/>
+    </linearGradient>
+    <linearGradient id="plateBackTag" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#13223D"/>
+      <stop offset="100%" stop-color="#091122"/>
+    </linearGradient>
+    <linearGradient id="plateBackRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.75"/>
+      <stop offset="60%" stop-color="#0284C7" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#1E3A8A" stop-opacity="0.15"/>
+    </linearGradient>
+
+    <!-- Пластина 2 (средняя — теневой фиолетовый) -->
+    <linearGradient id="plateMidFolder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#190E36"/>
+      <stop offset="100%" stop-color="#0A0616"/>
+    </linearGradient>
+    <linearGradient id="plateMidTag" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#271452"/>
+      <stop offset="100%" stop-color="#110824"/>
+    </linearGradient>
+    <linearGradient id="plateMidRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#A855F7" stop-opacity="0.8"/>
+      <stop offset="55%" stop-color="#6D28D9" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.2"/>
+    </linearGradient>
+
+    <!-- Пластина 3 (передняя — Повелитель Теней) -->
+    <linearGradient id="plateFrontFolder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#25134D"/>
+      <stop offset="60%" stop-color="#140A2B"/>
+      <stop offset="100%" stop-color="#0A0516"/>
+    </linearGradient>
+    <linearGradient id="plateFrontTag" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B1D78"/>
+      <stop offset="60%" stop-color="#1E0E42"/>
+      <stop offset="100%" stop-color="#110824"/>
+    </linearGradient>
+    <linearGradient id="plateFrontRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E9D5FF" stop-opacity="0.9"/>
+      <stop offset="45%" stop-color="#9333EA" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.72"/>
+    </linearGradient>
+
+    <!-- Теневые шлейфы на заднем плане -->
+    <linearGradient id="silkViolet" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4C1D95" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#7C3AED" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="silkCyan" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0284C7" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Фильтры глубины -->
+    <filter id="iconShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#000000" flood-opacity="0.78"/>
+      <feDropShadow dx="0" dy="0" stdDeviation="14" flood-color="#7C3AED" flood-opacity="0.22"/>
+    </filter>
+    <filter id="plateShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="-10" dy="18" stdDeviation="18" flood-color="#000000" flood-opacity="0.8"/>
+    </filter>
+    <filter id="glyphShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="7" stdDeviation="7" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+
+  <!-- 1. ФОН И АТМОСФЕРА -->
+  <rect x="0" y="0" width="1600" height="900" fill="url(#abyssBg)"/>
+  <rect x="0" y="0" width="1600" height="900" fill="url(#diagonalSweep)"/>
+  <rect x="0" y="0" width="1600" height="900" fill="url(#sysGrid)" mask="url(#gridMask)"/>
+
+  <!-- Мягкая подсветка -->
+  <ellipse cx="250" cy="450" rx="340" ry="300" fill="url(#auraLeft)"/>
+  <ellipse cx="1360" cy="440" rx="360" ry="380" fill="url(#auraRight)"/>
+
+  <!-- Деликатные шлейфы -->
+  <path d="M 960 900 C 1130 680 1230 480 1440 220 C 1510 135 1565 75 1600 40 L 1600 68 C 1545 125 1475 210 1395 320 C 1220 560 1120 730 1005 900 Z"
+        fill="url(#silkViolet)"/>
+  <path d="M 1055 900 C 1215 710 1315 535 1500 285 C 1545 225 1580 175 1600 150 L 1600 165 C 1565 215 1515 285 1460 365 C 1295 600 1190 760 1082 900 Z"
+        fill="url(#silkCyan)"/>
+
+  <!-- 2. ЛЕВЫЙ БЛОК: ВАША ТОЧНАЯ ИКОНКА -->
+  <g transform="translate(112, 320)" filter="url(#iconShadow)">
+    <!-- Скруглённый корпус иконки с рамкой как в оригинале -->
+    <rect x="0" y="0" width="260" height="260" rx="58" fill="url(#squircleChassis)" stroke="url(#squircleRim)" stroke-width="8"/>
+
+    <!-- Лёгкий стеклянный блик на верхней грани -->
+    <path d="M 58 4 H 202 Q 256 4 256 58 V 102 Q 135 132 4 176 V 58 Q 4 4 58 4 Z" fill="url(#squircleGlass)"/>
+
+    <!-- Двухсоставной логотип по центру (160x128 -> ~163x131) -->
+    <g transform="translate(48.5, 64.5) scale(1.02)" filter="url(#glyphShadow)">
+      <!-- Левая часть (папка) -->
+      <use href="#glyphFolder" fill="url(#logoFolderFill)"/>
+      <use href="#glyphFolder" fill="none" stroke="#C4B5FD" stroke-opacity="0.28" stroke-width="1.2"/>
+
+      <!-- Правая часть (ярлык с отверстием) -->
+      <use href="#glyphTag" fill="url(#logoTagFill)" mask="url(#tagHoleMask)"/>
+      <use href="#glyphTag" fill="none" stroke="#F3E8FF" stroke-opacity="0.35" stroke-width="1.2"/>
+    </g>
+  </g>
+
+  <!-- 3. ЦЕНТРАЛЬНЫЙ БЛОК: ТИПОГРАФИКА -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <text x="418" y="424" font-size="104" font-weight="800" letter-spacing="-2.6">
+      <tspan fill="url(#textExplorer)">Explorer</tspan><tspan fill="url(#textTags)">Vision</tspan>
+    </text>
+
+    <text x="424" y="486" font-size="27" font-weight="600" fill="#E2E8F0">
+      Нативное расширение Проводника Windows 10 / 11
+    </text>
+
+    <text x="424" y="530" font-size="21" font-weight="500">
+      <tspan fill="#94A3B8">Цветные папки </tspan>
+      <tspan fill="#38BDF8">/</tspan>
+      <tspan fill="#94A3B8"> Теги </tspan>
+      <tspan fill="#A855F7">/</tspan>
+      <tspan fill="#94A3B8"> Размеры папок </tspan>
+      <tspan fill="#38BDF8">/</tspan>
+      <tspan fill="#94A3B8"> Быстрый просмотр</tspan>
+    </text>
+  </g>
+
+  <!-- 4. ПРАВАЯ ЧАСТЬ: КАСКАД ОБСИДИАНОВЫХ ПЛАСТИН В ТОЙ ЖЕ ГЕОМЕТРИИ -->
+  <g>
+    <!-- Пластина 1 (дальняя — ледяной контур Системы) -->
+    <g transform="translate(1215, 165) rotate(-10 164 131) scale(2.05)" filter="url(#plateShadow)">
+      <use href="#glyphFolder" fill="url(#plateBackFolder)"/>
+      <use href="#glyphFolder" fill="none" stroke="url(#plateBackRim)" stroke-width="1.1"/>
+      <use href="#glyphTag" fill="url(#plateBackTag)" mask="url(#tagHoleMask)"/>
+      <use href="#glyphTag" fill="none" stroke="url(#plateBackRim)" stroke-width="1.1"/>
+      <circle cx="134" cy="56" r="11.5" fill="none" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="0.9"/>
+    </g>
+
+    <!-- Пластина 2 (средняя — теневой фиолетовый) -->
+    <g transform="translate(1190, 295) rotate(-3 164 131) scale(2.05)" filter="url(#plateShadow)">
+      <use href="#glyphFolder" fill="url(#plateMidFolder)"/>
+      <use href="#glyphFolder" fill="none" stroke="url(#plateMidRim)" stroke-width="1.1"/>
+      <use href="#glyphTag" fill="url(#plateMidTag)" mask="url(#tagHoleMask)"/>
+      <use href="#glyphTag" fill="none" stroke="url(#plateMidRim)" stroke-width="1.1"/>
+      <circle cx="134" cy="56" r="11.5" fill="none" stroke="#A855F7" stroke-opacity="0.55" stroke-width="0.9"/>
+    </g>
+
+    <!-- Пластина 3 (передняя — Повелитель Теней) -->
+    <g transform="translate(1165, 425) rotate(4 164 131) scale(2.05)" filter="url(#plateShadow)">
+      <use href="#glyphFolder" fill="url(#plateFrontFolder)"/>
+      <use href="#glyphFolder" fill="none" stroke="url(#plateFrontRim)" stroke-width="1.25"/>
+      <use href="#glyphTag" fill="url(#plateFrontTag)" mask="url(#tagHoleMask)"/>
+      <use href="#glyphTag" fill="none" stroke="url(#plateFrontRim)" stroke-width="1.25"/>
+      <circle cx="134" cy="56" r="11.5" fill="none" stroke="#C084FC" stroke-opacity="0.7" stroke-width="1.05"/>
+    </g>
+  </g>
+</svg>

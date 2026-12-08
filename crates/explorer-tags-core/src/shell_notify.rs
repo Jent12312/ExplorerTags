@@ -1,6 +1,6 @@
 use std::path::Path;
 use windows::Win32::UI::Shell::{
-    SHChangeNotify, SHCNE_UPDATEDIR, SHCNE_UPDATEITEM, SHCNF_PATHW,
+    SHChangeNotify, SHCNE_UPDATEDIR, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_PATHW,
 };
 
 /// Уведомляет Проводник Windows о том, что папка и её родительский каталог обновились
@@ -58,7 +58,7 @@ pub fn notify_shell_item_updated<P: AsRef<Path>>(item_path: P) {
     unsafe {
         SHChangeNotify(
             SHCNE_UPDATEITEM,
-            SHCNF_PATHW,
+            SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
             Some(item_w.as_ptr() as _),
             None,
         );
@@ -67,7 +67,7 @@ pub fn notify_shell_item_updated<P: AsRef<Path>>(item_path: P) {
             let parent_w = to_wide_null(parent.to_str().unwrap_or_default());
             SHChangeNotify(
                 SHCNE_UPDATEDIR,
-                SHCNF_PATHW,
+                SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
                 Some(parent_w.as_ptr() as _),
                 None,
             );

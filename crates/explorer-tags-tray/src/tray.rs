@@ -97,7 +97,7 @@ impl TrayIcon {
             .unwrap_or_else(|| unsafe { LoadIconW(None, IDI_APPLICATION).unwrap() });
 
         let mut tip = [0u16; 128];
-        let tip_text: Vec<u16> = "ExplorerTags — Управление тегами\0".encode_utf16().collect();
+        let tip_text: Vec<u16> = "ExplorerVision — Управление тегами\0".encode_utf16().collect();
         for (i, &ch) in tip_text.iter().take(127).enumerate() {
             tip[i] = ch;
         }
@@ -184,7 +184,7 @@ unsafe extern "system" fn tray_wnd_proc(
             let _ = SetForegroundWindow(hwnd);
 
             let hmenu = CreatePopupMenu().unwrap_or(HMENU::default());
-            let opt1: Vec<u16> = "Параметры ExplorerTags\0".encode_utf16().collect();
+            let opt1: Vec<u16> = "Параметры ExplorerVision\0".encode_utf16().collect();
             let opt2: Vec<u16> = "Открыть папку с иконками\0".encode_utf16().collect();
             let opt3: Vec<u16> = "Выход\0".encode_utf16().collect();
 

@@ -5,6 +5,7 @@ export struct FolderEntry {
     tag: string,
     updated_at: string,
     size_text: string,
+    is_dir: bool,
 }
 
 export struct TagEntryItem {
@@ -26,6 +27,13 @@ export struct HighlightSpan {
 export struct HighlightLine {
     line_number: int,
     spans: [HighlightSpan],
+}
+
+export struct DocBlock {
+    kind: int,
+    text: string,
+    prefix: string,
+    indent: int,
 }
 
 component FluentButton inherits Rectangle {
@@ -265,7 +273,7 @@ component OpacitySlider inherits VerticalLayout {
 // Окно Настроек ExplorerTags
 // -------------------------------------------------------------
 export component SettingsWindow inherits Window {
-    title: "Параметры ExplorerTags";
+    title: "Параметры ExplorerVision";
     icon: @image-url("../../../assets/brand/logo-256.png");
     preferred-width: 780px;
     preferred-height: 580px;
@@ -293,6 +301,7 @@ export component SettingsWindow inherits Window {
     in property <[TagEntryItem]> tag-entries: [];
     in-out property <string> folder-search-query: "";
     in-out property <string> folder-tag-filter: "";
+    in-out property <int> item-type-filter: 0; // 0: Все, 1: Папки, 2: Файлы
 
     in-out property <bool> autostart-enabled: false;
     in-out property <bool> quicklook-enabled: true;
@@ -321,7 +330,7 @@ export component SettingsWindow inherits Window {
     callback open-folder-clicked(string);
     callback untag-folder-clicked(string);
     callback refresh-folders-clicked();
-    callback folder-filter-changed(string, string);
+    callback folder-filter-changed(string, string, int);
     callback add-tag-clicked(string, string);
     callback delete-tag-clicked(string);
     callback autostart-toggled(bool);
@@ -347,7 +356,7 @@ export component SettingsWindow inherits Window {
                 spacing: 6px;
                 alignment: start;
 
-                for tab[i] in ["Папки", "Теги", "Вид Проводника", "Настройки", "Палитра"] : Rectangle {
+                for tab[i] in ["Объекты", "Теги", "Вид Проводника", "Настройки", "Палитра"] : Rectangle {
                     height: 32px;
                     border-radius: 6px;
                     background: active-tab == i ? (dark-mode ? #2b2b31 : #ffffff) : (touch-tab.has-hover ? (dark-mode ? #232328 : #e4e4e7) : transparent);
@@ -389,7 +398,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 Text {
-                    text: "ExplorerTags";
+                    text: "ExplorerVision";
                     font-size: 13px;
                     font-weight: 600;
                     color: text-primary;
@@ -409,7 +418,7 @@ export component SettingsWindow inherits Window {
                         alignment: center;
 
                         Text {
-                            text: "v2.0.0";
+                            text: "v2.1.0";
                             font-size: 11px;
                             font-weight: 500;
                             color: text-muted;
@@ -440,7 +449,41 @@ export component SettingsWindow inherits Window {
                     horizontal-stretch: 1;
                     height: 32px;
                     edited(txt) => {
-                        folder-filter-changed(txt, folder-tag-filter);
+                        folder-filter-changed(txt, folder-tag-filter, item-type-filter);
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: center;
+
+                    for type_label[t_idx] in ["Все", "Папки", "Файлы"] : Rectangle {
+                        height: 32px;
+                        border-radius: 6px;
+                        background: transparent;
+                        border-width: 1px;
+                        border-color: item-type-filter == t_idx ? accent-color : border-card;
+
+                        TouchArea {
+                            clicked => {
+                                item-type-filter = t_idx;
+                                folder-filter-changed(folder-search-query, folder-tag-filter, t_idx);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            alignment: center;
+
+                            Text {
+                                text: type_label;
+                                font-size: 12px;
+                                font-weight: item-type-filter == t_idx ? 600 : 400;
+                                color: item-type-filter == t_idx ? accent-color : text-secondary;
+                                vertical-alignment: center;
+                            }
+                        }
                     }
                 }
 
@@ -454,12 +497,12 @@ export component SettingsWindow inherits Window {
 
             // Фильтр-чипсы по тегам (воздушный контурный стиль)
             HorizontalLayout {
-                spacing: 6px;
-                alignment: space-between;
+                spacing: 8px;
 
                 ScrollView {
-                    height: 30px;
+                    height: 32px;
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     content-height: 28px;
 
                     HorizontalLayout {
@@ -476,7 +519,7 @@ export component SettingsWindow inherits Window {
                             touch-all := TouchArea {
                                 clicked => {
                                     folder-tag-filter = "";
-                                    folder-filter-changed(folder-search-query, "");
+                                    folder-filter-changed(folder-search-query, "", item-type-filter);
                                 }
                             }
 
@@ -504,7 +547,7 @@ export component SettingsWindow inherits Window {
                             TouchArea {
                                 clicked => {
                                     folder-tag-filter = t;
-                                    folder-filter-changed(folder-search-query, t);
+                                    folder-filter-changed(folder-search-query, t, item-type-filter);
                                 }
                             }
 
@@ -546,7 +589,7 @@ export component SettingsWindow inherits Window {
                         spacing: 6px;
 
                         if folders-list.length == 0 : Text {
-                            text: "Папки не найдены. Нажмите правой кнопкой на любую папку в Проводнике -> «Настроить папку...»";
+                            text: "Объекты не найдены. Нажмите правой кнопкой на папку или файл в Проводнике -> «Настроить папку...» / «Настроить теги файла...»";
                             font-size: 13px;
                             color: text-muted;
                             horizontal-alignment: center;
@@ -585,6 +628,26 @@ export component SettingsWindow inherits Window {
                                     HorizontalLayout {
                                         spacing: 8px;
                                         alignment: start;
+
+                                        Rectangle {
+                                            border-radius: 4px;
+                                            background: transparent;
+                                            border-width: 1px;
+                                            border-color: border-card;
+
+                                            HorizontalLayout {
+                                                padding-left: 6px;
+                                                padding-right: 6px;
+                                                padding-top: 1px;
+                                                padding-bottom: 1px;
+
+                                                Text {
+                                                    text: f.is-dir ? "Папка" : "Файл";
+                                                    font-size: 11px;
+                                                    color: text-muted;
+                                                }
+                                            }
+                                        }
 
                                         Rectangle {
                                             border-radius: 4px;
@@ -1101,7 +1164,7 @@ export component SettingsWindow inherits Window {
             }
 
             ToggleSwitch {
-                text: "Автозапуск ExplorerTags при входе в Windows";
+                text: "Автозапуск ExplorerVision при входе в Windows";
                 checked <=> autostart-enabled;
                 dark-mode: dark-mode;
                 accent: accent-color;
@@ -1117,7 +1180,7 @@ export component SettingsWindow inherits Window {
                 spacing: 8px;
 
                 Text {
-                    text: "Тема интерфейса ExplorerTags:";
+                    text: "Тема интерфейса ExplorerVision:";
                     font-size: 13px;
                     color: text-secondary;
                 }
@@ -1257,7 +1320,7 @@ export component SettingsWindow inherits Window {
 // Окно Быстрого Предпросмотра (Quick Look)
 // -------------------------------------------------------------
 export component QuickLookWindow inherits Window {
-    title: "ExplorerTags QuickLook";
+    title: "ExplorerVision QuickLook";
     icon: @image-url("../../../assets/brand/logo-256.png");
     no-frame: true;
     always-on-top: true;
@@ -1284,7 +1347,11 @@ export component QuickLookWindow inherits Window {
     in property <string> file-size: "";
     in property <string> metadata-badge: "";
     in property <string> file-icon: "📄";
-    in property <int> view-mode: 0; // 0: Generic, 1: Image, 2: Code, 3: Zip, 4: Folder, 5: Pdf, 6: Media
+    in property <image> file-icon-image;
+    in property <bool> has-file-icon-image: false;
+    in property <image> open-app-icon;
+    in property <bool> has-open-app-icon: false;
+    in property <int> view-mode: 0; // 0: Generic, 1: Image, 2: Code, 3: Zip, 4: Folder, 5: Pdf, 6: Media, 7: Document, 8: NativeHost, 9: WebView
 
     // Image & PDF
     in property <image> image-preview;
@@ -1292,13 +1359,20 @@ export component QuickLookWindow inherits Window {
     in property <int> image-height: 0;
     in property <bool> has-transparency: false;
     in-out property <bool> image-actual-size: false;
+    in property <int> page-index: 0;
+    in property <int> page-count: 0;
 
     // Code & Text
     in property <[HighlightLine]> code-lines: [];
     in property <string> code-language: "";
     in property <string> code-stats: "";
-    in-out property <bool> code-search-visible: false;
-    in-out property <string> code-search-query: "";
+
+    // Formatted Document (Markdown / Office fallback) & Dual Mode (SVG / MD)
+    in property <[DocBlock]> doc-blocks: [];
+    in property <bool> can-toggle-code: false;
+    in property <string> toggle-preview-label: "Превью";
+    in-out property <bool> show-source-code: false;
+    in property <string> loading-message: "Загрузка предпросмотра...";
 
     // Zip & Folder
     in property <[ZipEntryItem]> zip-entries: [];
@@ -1319,7 +1393,59 @@ export component QuickLookWindow inherits Window {
 
     callback close-clicked();
     callback open-with-clicked();
-    callback code-search-changed(string);
+    callback prev-page();
+    callback next-page();
+    callback toggle-code-view(bool);
+
+    public function reset-scroll() {
+        code-scroll.content-y = 0px;
+        doc-scroll.content-y = 0px;
+        zip-scroll.content-y = 0px;
+        pdf-scroll.content-y = 0px;
+        img-scroll.content-y = 0px;
+    }
+
+    public function scroll-wheel(delta-y: length) {
+        if (view-mode == 2) {
+            code-scroll.content-y = clamp(
+                code-scroll.content-y + delta-y,
+                -max(0px, code-scroll.content-height - code-scroll.visible-height),
+                0px
+            );
+        } else if (view-mode == 7) {
+            doc-scroll.content-y = clamp(
+                doc-scroll.content-y + delta-y,
+                -max(0px, doc-scroll.content-height - doc-scroll.visible-height),
+                0px
+            );
+        } else if (view-mode == 3 || view-mode == 4) {
+            zip-scroll.content-y = clamp(
+                zip-scroll.content-y + delta-y,
+                -max(0px, zip-scroll.content-height - zip-scroll.visible-height),
+                0px
+            );
+        } else if (view-mode == 5) {
+            if (!image-actual-size && page-count > 1) {
+                if (delta-y < 0px) {
+                    next-page();
+                } else if (delta-y > 0px) {
+                    prev-page();
+                }
+            } else if (image-actual-size) {
+                pdf-scroll.content-y = clamp(
+                    pdf-scroll.content-y + delta-y,
+                    -max(0px, pdf-scroll.content-height - pdf-scroll.visible-height),
+                    0px
+                );
+            }
+        } else if (view-mode == 1 && image-actual-size) {
+            img-scroll.content-y = clamp(
+                img-scroll.content-y + delta-y,
+                -max(0px, img-scroll.content-height - img-scroll.visible-height),
+                0px
+            );
+        }
+    }
 
     Rectangle {
         border-radius: 12px;
@@ -1356,7 +1482,15 @@ export component QuickLookWindow inherits Window {
                         horizontal-stretch: 1;
                         min-width: 0px;
 
-                        Text {
+                        if has-file-icon-image : Image {
+                            source: file-icon-image;
+                            width: 18px;
+                            height: 18px;
+                            y: (parent.height - 18px) / 2;
+                            image-fit: contain;
+                        }
+
+                        if !has-file-icon-image : Text {
                             text: file-icon;
                             font-size: 15px;
                             vertical-alignment: center;
@@ -1370,6 +1504,7 @@ export component QuickLookWindow inherits Window {
                             overflow: elide;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
+                            min-width: 0px;
                         }
 
                         if metadata-badge != "" : Rectangle {
@@ -1393,15 +1528,180 @@ export component QuickLookWindow inherits Window {
                                 }
                             }
                         }
+
+                        if folder-tag != "" : Rectangle {
+                            border-radius: 4px;
+                            background: transparent;
+                            border-width: 1px;
+                            border-color: accent-color;
+                            height: 22px;
+                            max-width: 220px;
+                            y: (parent.height - 22px) / 2;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                alignment: center;
+
+                                Text {
+                                    text: folder-tag;
+                                    font-size: 11px;
+                                    font-weight: 500;
+                                    color: accent-color;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
                     }
 
                     HorizontalLayout {
                         spacing: 6px;
                         alignment: end;
 
+                        // Переключатель Превью/Картинка | Код (для SVG и Markdown)
+                        if can-toggle-code : Rectangle {
+                            height: 26px;
+                            y: (parent.height - 26px) / 2;
+                            border-radius: 5px;
+                            background: transparent;
+                            border-width: 1px;
+                            border-color: ql-border;
+                            clip: true;
+
+                            HorizontalLayout {
+                                padding: 2px;
+                                spacing: 2px;
+
+                                Rectangle {
+                                    height: 20px;
+                                    border-radius: 4px;
+                                    background: !show-source-code ? (dark-mode ? #2b2b31 : #e4e4e7) : transparent;
+
+                                    TouchArea {
+                                        clicked => {
+                                            if show-source-code {
+                                                show-source-code = false;
+                                                toggle-code-view(false);
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: toggle-preview-label;
+                                            font-size: 11px;
+                                            font-weight: !show-source-code ? 600 : 400;
+                                            color: !show-source-code ? ql-text : ql-muted;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 20px;
+                                    border-radius: 4px;
+                                    background: show-source-code ? (dark-mode ? #2b2b31 : #e4e4e7) : transparent;
+
+                                    TouchArea {
+                                        clicked => {
+                                            if !show-source-code {
+                                                show-source-code = true;
+                                                toggle-code-view(true);
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: "Код";
+                                            font-size: 11px;
+                                            font-weight: show-source-code ? 600 : 400;
+                                            color: show-source-code ? ql-text : ql-muted;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Переключатель страниц (PDF, большой код/текст, CSV)
+                        if (view-mode == 5 || view-mode == 2 || view-mode == 9) && page-count > 1 : Rectangle {
+                            height: 26px;
+                            y: (parent.height - 26px) / 2;
+                            border-radius: 5px;
+                            background: transparent;
+                            border-width: 1px;
+                            border-color: ql-border;
+
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 4px;
+                                spacing: 4px;
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    border-radius: 4px;
+                                    background: touch-prev-page.has-hover && page-index > 0 ? (dark-mode ? #27272a : #e4e4e7) : transparent;
+
+                                    touch-prev-page := TouchArea {
+                                        enabled: page-index > 0;
+                                        clicked => { prev-page(); }
+                                    }
+
+                                    Text {
+                                        text: "‹";
+                                        font-size: 14px;
+                                        color: page-index > 0 ? ql-text : ql-muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Text {
+                                    text: (page-index + 1) + " / " + page-count;
+                                    font-size: 11px;
+                                    font-weight: 500;
+                                    color: ql-text;
+                                    vertical-alignment: center;
+                                }
+
+                                Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    border-radius: 4px;
+                                    background: touch-next-page.has-hover && (page-index + 1) < page-count ? (dark-mode ? #27272a : #e4e4e7) : transparent;
+
+                                    touch-next-page := TouchArea {
+                                        enabled: (page-index + 1) < page-count;
+                                        clicked => { next-page(); }
+                                    }
+
+                                    Text {
+                                        text: "›";
+                                        font-size: 14px;
+                                        color: (page-index + 1) < page-count ? ql-text : ql-muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
                         // Переключатель масштаба для изображений и PDF
                         if (view-mode == 1 || view-mode == 5) && image-width > 0 : Rectangle {
                             height: 26px;
+                            y: (parent.height - 26px) / 2;
                             border-radius: 5px;
                             background: image-actual-size ? (dark-mode ? #27272a : #e4e4e7) : transparent;
                             border-width: 1px;
@@ -1425,40 +1725,10 @@ export component QuickLookWindow inherits Window {
                             }
                         }
 
-                        // Поиск по тексту в режиме кода/документа
-                        if view-mode == 2 : Rectangle {
-                            height: 26px;
-                            border-radius: 5px;
-                            background: code-search-visible ? (dark-mode ? #27272a : #e4e4e7) : transparent;
-                            border-width: 1px;
-                            border-color: code-search-visible ? accent-color : ql-border;
-
-                            touch-find := TouchArea {
-                                clicked => {
-                                    code-search-visible = !code-search-visible;
-                                    if !code-search-visible {
-                                        code-search-query = "";
-                                        code-search-changed("");
-                                    }
-                                }
-                            }
-
-                            HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                alignment: center;
-
-                                Text {
-                                    text: "Поиск";
-                                    font-size: 11px;
-                                    color: ql-text;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
+                        // Кнопка «Открыть» с реальной иконкой приложения по умолчанию
                         Rectangle {
                             height: 26px;
+                            y: (parent.height - 26px) / 2;
                             border-radius: 5px;
                             background: touch-open.pressed ? (dark-mode ? #27272a : #e4e4e7) : (touch-open.has-hover ? (dark-mode ? #222225 : #f4f4f5) : transparent);
                             border-width: 1px;
@@ -1469,16 +1739,17 @@ export component QuickLookWindow inherits Window {
                             }
 
                             HorizontalLayout {
-                                padding-left: 10px;
+                                padding-left: 9px;
                                 padding-right: 10px;
-                                spacing: 5px;
+                                spacing: 6px;
                                 alignment: center;
 
-                                Text {
-                                    text: "↗";
-                                    font-size: 11px;
-                                    color: ql-muted;
-                                    vertical-alignment: center;
+                                if has-open-app-icon : Image {
+                                    source: open-app-icon;
+                                    width: 14px;
+                                    height: 14px;
+                                    y: (parent.height - 14px) / 2;
+                                    image-fit: contain;
                                 }
 
                                 Text {
@@ -1494,6 +1765,7 @@ export component QuickLookWindow inherits Window {
                         Rectangle {
                             width: 26px;
                             height: 26px;
+                            y: (parent.height - 26px) / 2;
                             border-radius: 5px;
                             background: touch-close.pressed ? #4a1c1c : (touch-close.has-hover ? #361717 : (dark-mode ? #222225 : #f4f4f5));
                             border-width: 1px;
@@ -1520,8 +1792,11 @@ export component QuickLookWindow inherits Window {
                 vertical-stretch: 1;
                 clip: true;
 
-                // 2.1 ИЗОБРАЖЕНИЕ
-                if view-mode == 1 : Rectangle {
+                // 2.1 ИЗОБРАЖЕНИЕ И SVG
+                Rectangle {
+                    visible: view-mode == 1;
+                    width: 100%;
+                    height: 100%;
                     background: ql-viewport;
 
                     if !image-actual-size : Image {
@@ -1531,11 +1806,12 @@ export component QuickLookWindow inherits Window {
                         image-fit: contain;
                     }
 
-                    if image-actual-size : ScrollView {
+                    img-scroll := ScrollView {
+                        visible: image-actual-size;
                         width: 100%;
                         height: 100%;
-                        content-width: max(self.width, image-width * 1px);
-                        content-height: max(self.height, image-height * 1px);
+                        content-width: max(self.visible-width, image-width * 1px);
+                        content-height: max(self.visible-height, image-height * 1px);
 
                         Image {
                             source: image-preview;
@@ -1546,65 +1822,34 @@ export component QuickLookWindow inherits Window {
                     }
                 }
 
-                // 2.2 КОД И ТЕКСТ С ПОДСВЕТКОЙ И ПОИСКОМ
-                if view-mode == 2 : VerticalLayout {
+                // 2.2 КОД И ТЕКСТ С ПОДСВЕТКОЙ
+                VerticalLayout {
+                    visible: view-mode == 2;
+                    width: 100%;
+                    height: 100%;
                     padding: 0px;
                     spacing: 0px;
-
-                    if code-search-visible : Rectangle {
-                        height: 40px;
-                        background: ql-header;
-
-                        Rectangle {
-                            y: parent.height - 1px;
-                            width: parent.width;
-                            height: 1px;
-                            background: ql-border;
-                        }
-
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
-                            spacing: 8px;
-                            alignment: start;
-
-                            LineEdit {
-                                placeholder-text: "Поиск строки в файле...";
-                                text <=> code-search-query;
-                                horizontal-stretch: 1;
-                                height: 28px;
-                                edited(q) => { code-search-changed(q); }
-                            }
-
-                            FluentButton {
-                                text: "Сброс";
-                                dark-mode: dark-mode;
-                                accent: accent-color;
-                                clicked => {
-                                    code-search-query = "";
-                                    code-search-changed("");
-                                }
-                            }
-                        }
-                    }
 
                     Rectangle {
                         vertical-stretch: 1;
                         background: #101012;
                         clip: true;
 
-                        ScrollView {
+                        code-scroll := ScrollView {
                             width: 100%;
                             height: 100%;
+                            content-height: max(self.visible-height, code-lines.length * 20px + 20px);
 
                             VerticalLayout {
+                                alignment: start;
                                 padding-top: 10px;
                                 padding-bottom: 10px;
                                 padding-left: 8px;
                                 padding-right: 12px;
-                                spacing: 2px;
+                                spacing: 0px;
 
                                 for line in code-lines : HorizontalLayout {
+                                    height: 20px;
                                     spacing: 0px;
                                     alignment: start;
 
@@ -1614,6 +1859,7 @@ export component QuickLookWindow inherits Window {
                                         font-size: 12px;
                                         color: #52525b;
                                         horizontal-alignment: right;
+                                        vertical-alignment: center;
                                         width: 38px;
                                     }
 
@@ -1635,6 +1881,7 @@ export component QuickLookWindow inherits Window {
                                             color: span.color;
                                             font-family: "Cascadia Code, Consolas, Courier New, monospace";
                                             font-size: 12px;
+                                            vertical-alignment: center;
                                         }
                                     }
                                 }
@@ -1676,7 +1923,10 @@ export component QuickLookWindow inherits Window {
                 }
 
                 // 2.3 ZIP АРХИВ И 2.4 ПАПКА
-                if view-mode == 3 || view-mode == 4 : VerticalLayout {
+                VerticalLayout {
+                    visible: view-mode == 3 || view-mode == 4;
+                    width: 100%;
+                    height: 100%;
                     padding: 12px;
                     spacing: 8px;
 
@@ -1710,11 +1960,13 @@ export component QuickLookWindow inherits Window {
                         border-color: ql-border;
                         clip: true;
 
-                        ScrollView {
+                        zip-scroll := ScrollView {
                             width: 100%;
                             height: 100%;
+                            content-height: max(self.visible-height, zip-entries.length * 28px + 12px);
 
                             VerticalLayout {
+                                alignment: start;
                                 padding: 6px;
                                 spacing: 2px;
 
@@ -1766,8 +2018,11 @@ export component QuickLookWindow inherits Window {
                     }
                 }
 
-                // 2.5 PDF И ОФИСНЫЕ ДОКУМЕНТЫ
-                if view-mode == 5 : Rectangle {
+                // 2.5 PDF ДОКУМЕНТЫ (1:1 HiDPI + смена страниц колёсиком)
+                Rectangle {
+                    visible: view-mode == 5;
+                    width: 100%;
+                    height: 100%;
                     background: ql-viewport;
 
                     if !image-actual-size : Image {
@@ -1777,11 +2032,12 @@ export component QuickLookWindow inherits Window {
                         image-fit: contain;
                     }
 
-                    if image-actual-size : ScrollView {
+                    pdf-scroll := ScrollView {
+                        visible: image-actual-size;
                         width: 100%;
                         height: 100%;
-                        content-width: max(self.width, image-width * 1px);
-                        content-height: max(self.height, image-height * 1px);
+                        content-width: max(self.visible-width, image-width * 1px);
+                        content-height: max(self.visible-height, image-height * 1px);
 
                         Image {
                             source: image-preview;
@@ -1789,6 +2045,195 @@ export component QuickLookWindow inherits Window {
                             height: image-height * 1px;
                             image-fit: contain;
                         }
+                    }
+                }
+
+                // 2.7 ФОРМАТИРОВАННЫЙ ДОКУМЕНТ (Markdown / Office fallback)
+                Rectangle {
+                    visible: view-mode == 7;
+                    width: 100%;
+                    height: 100%;
+                    background: ql-viewport;
+                    clip: true;
+
+                    doc-scroll := ScrollView {
+                        width: 100%;
+                        height: 100%;
+
+                        VerticalLayout {
+                            width: doc-scroll.visible-width;
+                            alignment: start;
+                            padding: 20px;
+                            spacing: 8px;
+
+                            for block in doc-blocks : VerticalLayout {
+                                spacing: 4px;
+
+                                // H1
+                                if block.kind == 1 : VerticalLayout {
+                                    spacing: 4px;
+                                    padding-top: 4px;
+
+                                    Text {
+                                        text: block.text;
+                                        font-size: 20px;
+                                        font-weight: 700;
+                                        color: ql-text;
+                                        wrap: word-wrap;
+                                    }
+
+                                    Rectangle {
+                                        height: 1px;
+                                        background: ql-border;
+                                    }
+                                }
+
+                                // H2
+                                if block.kind == 2 : Text {
+                                    text: block.text;
+                                    font-size: 16px;
+                                    font-weight: 600;
+                                    color: ql-text;
+                                    wrap: word-wrap;
+                                }
+
+                                // H3
+                                if block.kind == 3 : Text {
+                                    text: block.text;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: ql-text;
+                                    wrap: word-wrap;
+                                }
+
+                                // Paragraph
+                                if block.kind == 0 : Text {
+                                    text: block.text;
+                                    font-size: 13px;
+                                    color: dark-mode ? #e4e4e7 : #27272a;
+                                    wrap: word-wrap;
+                                }
+
+                                // ListItem
+                                if block.kind == 4 : HorizontalLayout {
+                                    padding-left: block.indent * 16px;
+                                    spacing: 8px;
+                                    alignment: start;
+
+                                    Text {
+                                        text: block.prefix;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: accent-color;
+                                        width: 18px;
+                                        horizontal-alignment: right;
+                                    }
+
+                                    Text {
+                                        text: block.text;
+                                        font-size: 13px;
+                                        color: dark-mode ? #e4e4e7 : #27272a;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+
+                                // Quote
+                                if block.kind == 5 : Rectangle {
+                                    background: dark-mode ? #18181c : #f4f4f5;
+                                    border-radius: 4px;
+
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        padding: 8px;
+
+                                        Rectangle {
+                                            width: 3px;
+                                            border-radius: 2px;
+                                            background: accent-color;
+                                        }
+
+                                        Text {
+                                            text: block.text;
+                                            font-size: 13px;
+                                            font-italic: true;
+                                            color: ql-muted;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
+                                        }
+                                    }
+                                }
+
+                                // CodeBlock
+                                if block.kind == 6 : Rectangle {
+                                    background: dark-mode ? #0c0c0e : #e4e4e7;
+                                    border-radius: 6px;
+                                    border-width: 1px;
+                                    border-color: ql-border;
+
+                                    HorizontalLayout {
+                                        padding: 10px;
+
+                                        Text {
+                                            text: block.text;
+                                            font-family: "Cascadia Code, Consolas, Courier New, monospace";
+                                            font-size: 12px;
+                                            color: dark-mode ? #d4d4d8 : #18181b;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
+                                        }
+                                    }
+                                }
+
+                                // Divider
+                                if block.kind == 7 : Rectangle {
+                                    height: 1px;
+                                    background: ql-border;
+                                }
+
+                                // TableRow
+                                if block.kind == 8 : Rectangle {
+                                    background: dark-mode ? #16161a : #ffffff;
+                                    border-radius: 4px;
+                                    border-width: 1px;
+                                    border-color: ql-border;
+
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        padding-top: 6px;
+                                        padding-bottom: 6px;
+
+                                        Text {
+                                            text: block.text;
+                                            font-family: "Cascadia Code, Segoe UI, sans-serif";
+                                            font-size: 12px;
+                                            color: ql-text;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                height: 24px;
+                                background: transparent;
+                            }
+                        }
+                    }
+                }
+
+                // 2.8 NATIVE PREVIEW HOST (Office IPreviewHandler) и 2.9 EMBEDDED WEBVIEW2 HOST
+                if view-mode == 8 || view-mode == 9 : Rectangle {
+                    background: ql-viewport;
+
+                    Text {
+                        text: loading-message;
+                        font-size: 13px;
+                        color: ql-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
                     }
                 }
 
@@ -1819,7 +2264,16 @@ export component QuickLookWindow inherits Window {
                                     border-width: 1px;
                                     border-color: ql-border;
 
-                                    Text {
+                                    if has-file-icon-image : Image {
+                                        source: file-icon-image;
+                                        width: 42px;
+                                        height: 42px;
+                                        x: (parent.width - 42px) / 2;
+                                        y: (parent.height - 42px) / 2;
+                                        image-fit: contain;
+                                    }
+
+                                    if !has-file-icon-image : Text {
                                         text: file-icon;
                                         font-size: 32px;
                                         horizontal-alignment: center;
@@ -1882,7 +2336,16 @@ export component QuickLookWindow inherits Window {
                                     border-width: 1px;
                                     border-color: ql-border;
 
-                                    Text {
+                                    if has-file-icon-image : Image {
+                                        source: file-icon-image;
+                                        width: 42px;
+                                        height: 42px;
+                                        x: (parent.width - 42px) / 2;
+                                        y: (parent.height - 42px) / 2;
+                                        image-fit: contain;
+                                    }
+
+                                    if !has-file-icon-image : Text {
                                         text: file-icon;
                                         font-size: 32px;
                                         horizontal-alignment: center;

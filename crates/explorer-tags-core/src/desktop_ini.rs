@@ -685,5 +685,7 @@ mod tests {
         let state = get_folder_state(folder_path);
         assert_eq!(state.tags, vec!["🔥 Срочно", "⭐ Важно"]);
         assert_eq!(state.tag.as_deref(), Some("🔥 Срочно; ⭐ Важно"));
+
+        let _ = reset_folder(folder_path);
     }
 }

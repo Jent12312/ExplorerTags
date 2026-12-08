@@ -1,5 +1,8 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use windows::core::PCWSTR;
@@ -13,7 +16,10 @@ use crate::desktop_ini::{
     apply_folder_settings_multi, get_folder_state, remove_folder_tag, reset_folder, FolderState,
 };
 use crate::file_id::get_folder_file_id;
-use crate::registry::{current_timestamp, parse_tag_list, FolderRegistry, TaggedFolderRecord};
+use crate::folder_size::normalize_folder_key;
+use crate::registry::{
+    current_timestamp, parse_tag_list, FolderRegistry, RegistryData, TaggedFolderRecord,
+};
 use crate::shell_notify::notify_shell_item_updated;
 
 const ADS_STREAM_SUFFIX: &str = ":ExplorerTags";
@@ -153,20 +159,108 @@ pub fn get_item_state<P: AsRef<Path>>(path: P) -> FolderState {
     }
 }
 
+struct RegistrySnapshotCache {
+    entries: HashMap<String, Vec<String>>,
+    last_check: Instant,
+    last_mtime: Option<SystemTime>,
+    last_len: u64,
+}
+
+impl Default for RegistrySnapshotCache {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            last_check: Instant::now() - Duration::from_secs(10),
+            last_mtime: None,
+            last_len: 0,
+        }
+    }
+}
+
+static REGISTRY_SNAPSHOT_CACHE: OnceLock<RwLock<RegistrySnapshotCache>> = OnceLock::new();
+
+fn registry_snapshot_cache() -> &'static RwLock<RegistrySnapshotCache> {
+    REGISTRY_SNAPSHOT_CACHE.get_or_init(|| RwLock::new(RegistrySnapshotCache::default()))
+}
+
+fn lookup_registry_snapshot_tags(path: &Path) -> Vec<String> {
+    let key = normalize_folder_key(path);
+    if let Ok(guard) = registry_snapshot_cache().read() {
+        if guard.last_check.elapsed() < Duration::from_millis(350) {
+            return guard.entries.get(&key).cloned().unwrap_or_default();
+        }
+    }
+
+    let reg_path = FolderRegistry::default_storage_path();
+    let meta = fs::metadata(&reg_path).ok();
+    let mtime = meta.as_ref().and_then(|m| m.modified().ok());
+    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+
+    if let Ok(mut guard) = registry_snapshot_cache().write() {
+        let changed = guard.last_mtime != mtime || guard.last_len != len;
+        if changed {
+            if meta.is_none() {
+                guard.entries.clear();
+                guard.last_mtime = None;
+                guard.last_len = 0;
+            } else if let Ok(content) = fs::read_to_string(&reg_path) {
+                let clean = content.trim_start_matches('\u{FEFF}');
+                if let Ok(data) = serde_json::from_str::<RegistryData>(clean) {
+                    let mut next = HashMap::with_capacity(data.folders.len());
+                    for rec in data.folders {
+                        let tags = rec.effective_tags();
+                        if !tags.is_empty() {
+                            next.insert(normalize_folder_key(&rec.path), tags);
+                        }
+                    }
+                    guard.entries = next;
+                    guard.last_mtime = mtime;
+                    guard.last_len = len;
+                }
+            }
+        }
+        guard.last_check = Instant::now();
+        return guard.entries.get(&key).cloned().unwrap_or_default();
+    }
+
+    Vec::new()
+}
+
+/// Объединяет два списка тегов с сохранением порядка и дедупликацией без учёта регистра.
+pub fn merge_tag_lists(primary: &[String], extra: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(primary.len() + extra.len());
+    let mut seen = HashSet::with_capacity(primary.len() + extra.len());
+
+    for raw in primary.iter().chain(extra.iter()) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        if seen.insert(lower) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+/// Быстро читает теги файла (без блокировки NamedMutex): сначала NTFS ADS, затем кэш снимка `registry.json`.
+pub fn read_file_tags_fast<P: AsRef<Path>>(path: P) -> Vec<String> {
+    let p = path.as_ref();
+    let ads = read_file_tags_ads(p);
+    if !ads.is_empty() {
+        return ads;
+    }
+    lookup_registry_snapshot_tags(p)
+}
+
 /// Читает список тегов папки или файла максимально быстро (без полного перебора, для IPC и колонок).
 pub fn read_item_tags<P: AsRef<Path>>(path: P) -> Vec<String> {
     let p = path.as_ref();
     if p.is_dir() {
         return get_folder_state(p).tags;
     }
-    let ads = read_file_tags_ads(p);
-    if !ads.is_empty() {
-        return ads;
-    }
-    let reg = FolderRegistry::load();
-    reg.find_by_normalized_path(p)
-        .map(|r| r.effective_tags())
-        .unwrap_or_default()
+    read_file_tags_fast(p)
 }
 
 /// Универсально применяет теги (и иконку, если это папка) к папке или файлу.
@@ -285,5 +379,33 @@ mod tests {
         sync_file_registry_with(&file, &[], &mut reg_clean).unwrap();
         assert!(read_file_tags_ads(&file).is_empty());
         assert_eq!(fs::read(&file).unwrap(), original_body);
+    }
+
+    #[test]
+    fn test_merge_tag_lists_dedupes_case_insensitively_preserving_order() {
+        let primary = vec!["Alpha".to_string(), "  Beta ".to_string(), "".to_string()];
+        let extra = vec![
+            "beta".to_string(),
+            "ALPHA".to_string(),
+            "Gamma".to_string(),
+            "gamma".to_string(),
+        ];
+        assert_eq!(
+            merge_tag_lists(&primary, &extra),
+            vec!["Alpha".to_string(), "Beta".to_string(), "Gamma".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_read_file_tags_fast_reads_ads_and_preserves_bytes() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        let original = b"hello world\n";
+        fs::write(&file, original).unwrap();
+        let tags = vec!["Важно".to_string(), "Релиз".to_string()];
+        if write_file_tags_ads(&file, &tags).is_ok() {
+            assert_eq!(read_file_tags_fast(&file), tags);
+        }
+        assert_eq!(fs::read(&file).unwrap(), original);
     }
 }

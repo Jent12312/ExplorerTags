@@ -12,10 +12,10 @@
   <Identity
     Name="Atabek.ExplorerTags"
     Publisher="CN=Atabek"
-    Version="2.0.0.0" />
+    Version="2.1.0.0" />
 
   <Properties>
-    <DisplayName>ExplorerTags</DisplayName>
+    <DisplayName>ExplorerVision</DisplayName>
     <PublisherDisplayName>Atabek</PublisherDisplayName>
     <Logo>assets\brand\explorertags.ico</Logo>
     <uap:SupportedUsers>multiple</uap:SupportedUsers>
@@ -36,7 +36,7 @@
       Executable="explorer-tags-tray.exe"
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="ExplorerTags"
+        DisplayName="ExplorerVision"
         Description="Цветовая маркировка папок, теги, QuickLook и размеры папок в Проводнике"
         Square150x150Logo="assets\brand\explorertags.ico"
         Square44x44Logo="assets\brand\explorertags.ico"
@@ -48,11 +48,14 @@
             <desktop4:ItemType Type="Directory">
               <desktop4:Verb Id="ExplorerTagsConfigure" Clsid="A1B2C3D4-1111-4444-8888-E5F6A7B8C9D0" />
             </desktop4:ItemType>
+            <desktop4:ItemType Type="*">
+              <desktop4:Verb Id="ExplorerTagsConfigureFiles" Clsid="A1B2C3D4-1111-4444-8888-E5F6A7B8C9D0" />
+            </desktop4:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:SurrogateServer DisplayName="ExplorerTags Context Menu">
+            <com:SurrogateServer DisplayName="ExplorerVision Context Menu">
               <com:Class Id="A1B2C3D4-1111-4444-8888-E5F6A7B8C9D0" Path="ExplorerTags.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>

@@ -82,7 +82,8 @@ impl FolderRegistry {
         let _guard = NamedMutexGuard::acquire(REGISTRY_MUTEX_NAME, 3000);
         if storage_path.is_file() {
             if let Ok(content) = fs::read_to_string(&storage_path) {
-                if let Ok(mut data) = serde_json::from_str::<RegistryData>(&content) {
+                let clean = content.trim_start_matches('\u{FEFF}');
+                if let Ok(mut data) = serde_json::from_str::<RegistryData>(clean) {
                     for rec in &mut data.folders {
                         if rec.tags.is_empty() {
                             if let Some(single) = &rec.tag {
@@ -184,4 +185,21 @@ pub fn current_timestamp() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_registry_loads_json_with_utf8_bom() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("registry.json");
+        let payload = "\u{FEFF}{\"folders\":[{\"path\":\"B:\\\\Demo\",\"tags\":[\"Проекты\"],\"icon_path\":null,\"color_hex\":null,\"volume_serial\":null,\"file_id\":null,\"is_dir\":true,\"updated_at\":1}]}";
+        fs::write(&path, payload.as_bytes()).unwrap();
+        let reg = FolderRegistry::load_from_path(path);
+        assert_eq!(reg.all().len(), 1);
+        assert_eq!(reg.all()[0].effective_tags(), vec!["Проекты".to_string()]);
+    }
 }

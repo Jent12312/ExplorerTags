@@ -22,9 +22,9 @@ use windows::Win32::System::Memory::{
     VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE,
 };
 use windows::Win32::System::Threading::{
-    CreateRemoteThread, OpenProcess, WaitForSingleObject, LPTHREAD_START_ROUTINE,
-    PROCESS_CREATE_THREAD, PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ,
-    PROCESS_VM_WRITE,
+    CreateRemoteThread, GetExitCodeProcess, OpenProcess, WaitForSingleObject,
+    LPTHREAD_START_ROUTINE, PROCESS_CREATE_THREAD, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
 };
 
 struct OwnedHandle(HANDLE);
@@ -320,6 +320,18 @@ pub fn attach_to_all_explorers(resolve_symbols_if_needed: bool) -> NativeHooksSt
     st
 }
 
+fn is_pid_alive(pid: u32) -> bool {
+    // SAFETY: Запрос кода завершения процесса с минимальными правами PROCESS_QUERY_LIMITED_INFORMATION.
+    unsafe {
+        let Ok(h_proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let _guard = OwnedHandle(h_proc);
+        let mut code = 0u32;
+        GetExitCodeProcess(h_proc, &mut code).is_ok() && code == 259
+    }
+}
+
 pub fn start_native_hooks_watcher<F>(on_status_updated: F)
 where
     F: Fn() + Send + Sync + 'static,
@@ -328,18 +340,30 @@ where
         let _ = std::thread::Builder::new()
             .name("ExplorerTags-HookWatcher".to_string())
             .spawn(move || {
-                let _ = attach_to_all_explorers(true);
+                let mut st = attach_to_all_explorers(true);
                 on_status_updated();
+                let mut last_full_scan = std::time::Instant::now();
 
                 loop {
-                    std::thread::sleep(Duration::from_secs(4));
-                    let pids = list_explorer_pids();
-                    let need_attach = pids
-                        .iter()
-                        .any(|&pid| find_remote_module_base(pid, "ExplorerTags.dll").is_none());
-                    if need_attach {
-                        let _ = attach_to_all_explorers(false);
-                        on_status_updated();
+                    std::thread::sleep(Duration::from_secs(5));
+
+                    let all_alive = !st.attached_pids.is_empty()
+                        && st.attached_pids.iter().all(|&pid| is_pid_alive(pid));
+                    let periodic_due = last_full_scan.elapsed() >= Duration::from_secs(30);
+
+                    if !all_alive || periodic_due {
+                        last_full_scan = std::time::Instant::now();
+                        let pids = list_explorer_pids();
+                        let need_attach = pids.iter().any(|&pid| {
+                            !st.attached_pids.contains(&pid)
+                                || find_remote_module_base(pid, "ExplorerTags.dll").is_none()
+                        });
+                        if need_attach {
+                            st = attach_to_all_explorers(false);
+                            on_status_updated();
+                        } else {
+                            st.attached_pids.retain(|pid| pids.contains(pid));
+                        }
                     }
                 }
             });

@@ -5,6 +5,7 @@ pub mod explorer_hooks;
 pub mod menu_command;
 pub mod property_handler;
 pub mod registration;
+pub mod tag_overlay_store;
 pub mod visual_hooks;
 
 pub use explorer_hooks::ExplorerTagsStartHooks;

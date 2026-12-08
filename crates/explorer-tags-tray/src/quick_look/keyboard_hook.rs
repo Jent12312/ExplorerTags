@@ -1,31 +1,155 @@
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Instant;
+
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GUITHREADINFO, HHOOK,
-    KBDLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN,
-    WM_SYSKEYDOWN,
+    CallNextHookEx, DispatchMessageW, GetAncestor, GetClassNameW, GetForegroundWindow,
+    GetGUIThreadInfo, GetMessageW, GetWindowThreadProcessId, PostThreadMessageW,
+    SetForegroundWindow, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, GA_ROOT,
+    GA_ROOTOWNER, GUITHREADINFO, HHOOK, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN,
+    WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN,
 };
 
 use crate::explorer_fx;
+
+use super::preview_host::preview_host_hwnd;
 use super::selection::{get_explorer_selected_path, is_explorer_window};
+use super::webview_host::webview_host_hwnd;
 
 static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
+static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static QUICKLOOK_ENABLED: AtomicBool = AtomicBool::new(true);
 static IS_QUICKLOOK_OPEN: AtomicBool = AtomicBool::new(false);
-static CURRENT_PATH: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
-static NAV_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static QUICKLOOK_HWND_KBD: AtomicIsize = AtomicIsize::new(0);
+static LAST_EXPLORER_HWND: AtomicIsize = AtomicIsize::new(0);
+static CURRENT_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+static NAV_GEN: AtomicU64 = AtomicU64::new(0);
+static HOOK_EPOCH: OnceLock<Instant> = OnceLock::new();
+static LAST_SPACE_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
+
+fn elapsed_ms() -> u64 {
+    HOOK_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
 
 type TriggerCallback = Box<dyn Fn(std::path::PathBuf) + Send + Sync + 'static>;
-static ON_TRIGGER: std::sync::Mutex<Option<TriggerCallback>> = std::sync::Mutex::new(None);
+static ON_TRIGGER: Mutex<Option<TriggerCallback>> = Mutex::new(None);
 
 type CloseCallback = Box<dyn Fn() + Send + Sync + 'static>;
-static ON_CLOSE: std::sync::Mutex<Option<CloseCallback>> = std::sync::Mutex::new(None);
+static ON_CLOSE: Mutex<Option<CloseCallback>> = Mutex::new(None);
 
 type FxHotkeyCallback = Box<dyn Fn() + Send + Sync + 'static>;
-static ON_FX_HOTKEY: std::sync::Mutex<Option<FxHotkeyCallback>> = std::sync::Mutex::new(None);
+static ON_FX_HOTKEY: Mutex<Option<FxHotkeyCallback>> = Mutex::new(None);
+
+enum SelectionCmd {
+    ToggleSpace,
+    NavigateArrow { gen: u64 },
+    Close,
+}
+
+static SELECTION_TX: OnceLock<mpsc::Sender<SelectionCmd>> = OnceLock::new();
+
+fn selection_worker() -> &'static mpsc::Sender<SelectionCmd> {
+    SELECTION_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<SelectionCmd>();
+        std::thread::Builder::new()
+            .name("ExplorerTags-SelectionWorker".to_string())
+            .spawn(move || {
+                // SAFETY: Однократная инициализация STA COM на постоянном рабочем потоке.
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                }
+
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        SelectionCmd::ToggleSpace => {
+                            handle_space_toggle();
+                        }
+                        SelectionCmd::NavigateArrow { gen } => {
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                            if NAV_GEN.load(Ordering::SeqCst) != gen {
+                                continue;
+                            }
+                            if let Some(selected_path) = get_explorer_selected_path() {
+                                let mut curr = CURRENT_PATH.lock().unwrap();
+                                if curr.as_ref() != Some(&selected_path) {
+                                    *curr = Some(selected_path.clone());
+                                    drop(curr);
+                                    if let Ok(lock) = ON_TRIGGER.lock() {
+                                        if let Some(cb) = lock.as_ref() {
+                                            cb(selected_path);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        SelectionCmd::Close => {
+                            if let Ok(lock) = ON_CLOSE.lock() {
+                                if let Some(cb) = lock.as_ref() {
+                                    cb();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // SAFETY: Парное завершение STA COM при закрытии канала.
+                unsafe {
+                    CoUninitialize();
+                }
+            })
+            .ok();
+        tx
+    })
+}
+
+fn handle_space_toggle() {
+    if let Some(selected_path) = get_explorer_selected_path() {
+        let curr = CURRENT_PATH.lock().unwrap().clone();
+        if is_quicklook_open() && curr.as_ref() == Some(&selected_path) {
+            set_quicklook_open(false);
+            if let Ok(lock) = ON_CLOSE.lock() {
+                if let Some(cb) = lock.as_ref() {
+                    cb();
+                }
+            }
+        } else {
+            set_quicklook_open(true);
+            *CURRENT_PATH.lock().unwrap() = Some(selected_path.clone());
+            if let Ok(lock) = ON_TRIGGER.lock() {
+                if let Some(cb) = lock.as_ref() {
+                    cb(selected_path);
+                }
+            }
+        }
+    } else if is_quicklook_open() {
+        set_quicklook_open(false);
+        if let Ok(lock) = ON_CLOSE.lock() {
+            if let Some(cb) = lock.as_ref() {
+                cb();
+            }
+        }
+    }
+}
+
+pub fn set_quicklook_hwnd_for_kbd(hwnd: HWND) {
+    QUICKLOOK_HWND_KBD.store(hwnd.0 as isize, Ordering::SeqCst);
+}
+
+pub fn set_last_explorer_hwnd(hwnd: HWND) {
+    if !hwnd.0.is_null() {
+        LAST_EXPLORER_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+    }
+}
+
+pub fn get_last_explorer_hwnd() -> HWND {
+    HWND(LAST_EXPLORER_HWND.load(Ordering::Acquire) as *mut _)
+}
 
 pub fn set_quicklook_enabled(enabled: bool) {
     QUICKLOOK_ENABLED.store(enabled, Ordering::SeqCst);
@@ -73,27 +197,117 @@ where
 }
 
 pub fn start_keyboard_hook() -> Result<(), String> {
-    let hook = unsafe {
-        SetWindowsHookExW(
-            WH_KEYBOARD_LL,
-            Some(ll_keyboard_proc),
-            None,
-            0,
-        )
-    }
-    .map_err(|e| e.to_string())?;
+    // Заранее прогреваем постоянный STA-поток выбора, чтобы первое нажатие Space было мгновенным
+    let _ = selection_worker();
 
-    HOOK_HANDLE.store(hook.0 as isize, Ordering::SeqCst);
-    Ok(())
+    if HOOK_THREAD_ID.load(Ordering::Acquire) != 0 {
+        return Ok(());
+    }
+
+    let (tx, rx) = mpsc::sync_channel::<Result<(), String>>(1);
+    std::thread::Builder::new()
+        .name("ExplorerTags-KeyboardHook".to_string())
+        .spawn(move || {
+            // SAFETY: Установка глобального WH_KEYBOARD_LL хука на выделенном Win32-потоке
+            // с собственным циклом сообщений (без привязки очереди ввода к winit / дочерним HWND).
+            let hook = match unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), None, 0) } {
+                Ok(h) => h,
+                Err(e) => {
+                    let _ = tx.send(Err(e.to_string()));
+                    return;
+                }
+            };
+
+            // SAFETY: `GetCurrentThreadId` не имеет предусловий.
+            let tid = unsafe { GetCurrentThreadId() };
+            HOOK_HANDLE.store(hook.0 as isize, Ordering::SeqCst);
+            HOOK_THREAD_ID.store(tid, Ordering::SeqCst);
+            let _ = tx.send(Ok(()));
+
+            let mut msg = MSG::default();
+            loop {
+                // SAFETY: Стандартный цикл выборки сообщений выделенного Win32-потока хука.
+                let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+                if ret.0 <= 0 {
+                    break;
+                }
+                // SAFETY: `msg` получен от `GetMessageW`.
+                unsafe {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+
+            HOOK_THREAD_ID.store(0, Ordering::SeqCst);
+            let prev = HOOK_HANDLE.swap(0, Ordering::SeqCst);
+            if prev != 0 {
+                // SAFETY: `prev` — валидный HHOOK, установленный на этом потоке.
+                unsafe {
+                    let _ = UnhookWindowsHookEx(HHOOK(prev as *mut _));
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+
+    rx.recv()
+        .map_err(|e| format!("Keyboard hook thread exited unexpectedly: {e}"))?
 }
 
 pub fn stop_keyboard_hook() {
+    let tid = HOOK_THREAD_ID.swap(0, Ordering::SeqCst);
+    if tid != 0 {
+        // SAFETY: `tid` — действующий Win32 thread ID выделенного потока хука.
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+    }
     let prev = HOOK_HANDLE.swap(0, Ordering::SeqCst);
     if prev != 0 {
+        // SAFETY: `prev` — валидный HHOOK, полученный из `SetWindowsHookExW`.
         unsafe {
             let _ = UnhookWindowsHookEx(HHOOK(prev as *mut _));
         }
     }
+}
+
+fn is_hwnd_or_root_or_owner_equal(fg: HWND, target: HWND) -> bool {
+    if fg.0.is_null() || target.0.is_null() {
+        return false;
+    }
+    if fg == target {
+        return true;
+    }
+    // SAFETY: GetAncestor is safe for any HWND and resolves both child trees and owned popups.
+    unsafe { GetAncestor(fg, GA_ROOT) == target || GetAncestor(fg, GA_ROOTOWNER) == target }
+}
+
+pub fn is_our_quicklook_window(fg: HWND) -> bool {
+    if fg.0.is_null() {
+        return false;
+    }
+    let mut pid = 0u32;
+    // SAFETY: Query owning PID of foreground window.
+    unsafe {
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid != 0 && pid == GetCurrentProcessId() {
+            return true;
+        }
+    }
+    let ql_hwnd = HWND(QUICKLOOK_HWND_KBD.load(Ordering::Acquire) as *mut _);
+    is_hwnd_or_root_or_owner_equal(fg, ql_hwnd)
+        || is_hwnd_or_root_or_owner_equal(fg, preview_host_hwnd())
+        || is_hwnd_or_root_or_owner_equal(fg, webview_host_hwnd())
+}
+
+pub fn trigger_quicklook_close_from_window() {
+    if !IS_QUICKLOOK_OPEN.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    LAST_SPACE_CLOSE_MS.store(elapsed_ms(), Ordering::Release);
+    if let Ok(mut lock) = CURRENT_PATH.lock() {
+        *lock = None;
+    }
+    let _ = selection_worker().send(SelectionCmd::Close);
 }
 
 unsafe extern "system" fn ll_keyboard_proc(
@@ -102,14 +316,23 @@ unsafe extern "system" fn ll_keyboard_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     let msg = wparam.0 as u32;
+    if ncode >= 0 && msg == WM_KEYUP && is_quicklook_enabled() {
+        let kbd = *(lparam.0 as *const KBDLLHOOKSTRUCT);
+        if kbd.vkCode == VK_SPACE.0 as u32 {
+            let last_close = LAST_SPACE_CLOSE_MS.load(Ordering::Acquire);
+            if last_close > 0 && elapsed_ms().saturating_sub(last_close) < 350 {
+                return LRESULT(1);
+            }
+        }
+    }
     if ncode >= 0 && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
         let kbd = *(lparam.0 as *const KBDLLHOOKSTRUCT);
 
-        // Глобальные горячие клавиши Вида Проводника: Ctrl+Alt+B (рамка) и Ctrl+Alt+T (прозрачность)
+        // Глобальные горячие клавиши Вида Проводника: Ctrl+Alt+B и Ctrl+Alt+T
         if explorer_fx::is_hotkeys_enabled() {
             let ctrl = GetAsyncKeyState(VK_CONTROL.0 as i32) < 0;
             let alt = GetAsyncKeyState(VK_MENU.0 as i32) < 0;
-            if ctrl && alt && (kbd.vkCode == 0x42 /* 'B' */ || kbd.vkCode == 0x54 /* 'T' */) {
+            if ctrl && alt && (kbd.vkCode == 0x42 || kbd.vkCode == 0x54) {
                 let vk = kbd.vkCode;
                 std::thread::spawn(move || {
                     if vk == 0x42 {
@@ -128,119 +351,76 @@ unsafe extern "system" fn ll_keyboard_proc(
         }
 
         if msg == WM_KEYDOWN && is_quicklook_enabled() {
-            if kbd.vkCode == VK_ESCAPE.0 as u32 && is_quicklook_open() {
-                set_quicklook_open(false);
-                *CURRENT_PATH.lock().unwrap() = None;
-                let lock = ON_CLOSE.lock().unwrap();
-                if let Some(cb) = lock.as_ref() {
-                    cb();
-                }
+            let ql_open = is_quicklook_open();
+
+            if kbd.vkCode == VK_ESCAPE.0 as u32 && ql_open {
+                trigger_quicklook_close_from_window();
                 return LRESULT(1);
-            } else if kbd.vkCode == 0x0D /* VK_RETURN */ && is_quicklook_open() {
+            } else if kbd.vkCode == 0x0D /* VK_RETURN */ && ql_open {
                 let fg = GetForegroundWindow();
                 let is_exp = !fg.0.is_null() && is_explorer_window(fg);
                 let is_edit = !fg.0.is_null() && is_user_editing_text(fg);
                 if is_exp && !is_edit {
                     set_quicklook_open(false);
-                    *CURRENT_PATH.lock().unwrap() = None;
-                    let lock = ON_CLOSE.lock().unwrap();
-                    if let Some(cb) = lock.as_ref() {
-                        cb();
+                    if let Ok(lock) = ON_CLOSE.lock() {
+                        if let Some(cb) = lock.as_ref() {
+                            cb();
+                        }
                     }
                 }
-            } else if (kbd.vkCode >= 0x25 && kbd.vkCode <= 0x28) && is_quicklook_open() {
-                let fg = GetForegroundWindow();
+            } else if (kbd.vkCode >= 0x25 && kbd.vkCode <= 0x28) && ql_open {
+                let mut fg = GetForegroundWindow();
+                let ql_hwnd = HWND(QUICKLOOK_HWND_KBD.load(Ordering::Acquire) as *mut _);
+                let host_hwnd = preview_host_hwnd();
+                let wv_hwnd = webview_host_hwnd();
+
+                // Страховка: если окно QuickLook случайно получило фокус, мгновенно возвращаем его Проводнику
+                if is_hwnd_or_root_or_owner_equal(fg, ql_hwnd)
+                    && !is_hwnd_or_root_or_owner_equal(fg, host_hwnd)
+                    && !is_hwnd_or_root_or_owner_equal(fg, wv_hwnd)
+                {
+                    let last_exp = HWND(LAST_EXPLORER_HWND.load(Ordering::Acquire) as *mut _);
+                    if !last_exp.0.is_null() {
+                        let _ = SetForegroundWindow(last_exp);
+                        fg = last_exp;
+                    }
+                }
+
                 let is_exp = !fg.0.is_null() && is_explorer_window(fg);
                 let is_edit = !fg.0.is_null() && is_user_editing_text(fg);
 
                 if is_exp && !is_edit {
+                    set_last_explorer_hwnd(fg);
                     let gen = NAV_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(30));
-                        if NAV_GEN.load(Ordering::SeqCst) != gen {
-                            return;
-                        }
-
-                        unsafe {
-                            let _ = windows::Win32::System::Com::CoInitializeEx(
-                                None,
-                                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
-                            );
-                        }
-
-                        if let Some(selected_path) = get_explorer_selected_path() {
-                            let mut curr = CURRENT_PATH.lock().unwrap();
-                            if curr.as_ref() != Some(&selected_path) {
-                                *curr = Some(selected_path.clone());
-                                drop(curr);
-                                let lock = ON_TRIGGER.lock().unwrap();
-                                if let Some(cb) = lock.as_ref() {
-                                    cb(selected_path);
-                                }
-                            }
-                        }
-
-                        unsafe {
-                            windows::Win32::System::Com::CoUninitialize();
-                        }
-                    });
+                    let _ = selection_worker().send(SelectionCmd::NavigateArrow { gen });
                 }
             } else if kbd.vkCode == VK_SPACE.0 as u32 {
                 let fg = GetForegroundWindow();
-                let is_exp = !fg.0.is_null() && is_explorer_window(fg);
-                let is_edit = !fg.0.is_null() && is_user_editing_text(fg);
 
-                if is_quicklook_open() && !is_exp {
-                    set_quicklook_open(false);
-                    *CURRENT_PATH.lock().unwrap() = None;
-                    let lock = ON_CLOSE.lock().unwrap();
-                    if let Some(cb) = lock.as_ref() {
-                        cb();
+                if ql_open {
+                    if is_our_quicklook_window(fg) {
+                        trigger_quicklook_close_from_window();
+                        return LRESULT(1);
                     }
-                    return LRESULT(1);
-                }
+                    let is_exp = !fg.0.is_null() && is_explorer_window(fg);
+                    let is_edit = is_exp && is_user_editing_text(fg);
+                    if !is_edit {
+                        trigger_quicklook_close_from_window();
+                        return LRESULT(1);
+                    }
+                } else {
+                    let last_close = LAST_SPACE_CLOSE_MS.load(Ordering::Acquire);
+                    if last_close > 0 && elapsed_ms().saturating_sub(last_close) < 250 {
+                        return LRESULT(1);
+                    }
+                    let is_exp = !fg.0.is_null() && is_explorer_window(fg);
+                    let is_edit = !fg.0.is_null() && is_user_editing_text(fg);
 
-                if is_exp && !is_edit {
-                    std::thread::spawn(move || {
-                        unsafe {
-                            let _ = windows::Win32::System::Com::CoInitializeEx(
-                                None,
-                                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
-                            );
-                        }
-
-                        if let Some(selected_path) = get_explorer_selected_path() {
-                            let curr = CURRENT_PATH.lock().unwrap().clone();
-                            if is_quicklook_open() && curr.as_ref() == Some(&selected_path) {
-                                set_quicklook_open(false);
-                                *CURRENT_PATH.lock().unwrap() = None;
-                                let lock = ON_CLOSE.lock().unwrap();
-                                if let Some(cb) = lock.as_ref() {
-                                    cb();
-                                }
-                            } else {
-                                set_quicklook_open(true);
-                                *CURRENT_PATH.lock().unwrap() = Some(selected_path.clone());
-                                let lock = ON_TRIGGER.lock().unwrap();
-                                if let Some(cb) = lock.as_ref() {
-                                    cb(selected_path);
-                                }
-                            }
-                        } else if is_quicklook_open() {
-                            set_quicklook_open(false);
-                            *CURRENT_PATH.lock().unwrap() = None;
-                            let lock = ON_CLOSE.lock().unwrap();
-                            if let Some(cb) = lock.as_ref() {
-                                cb();
-                            }
-                        }
-
-                        unsafe {
-                            windows::Win32::System::Com::CoUninitialize();
-                        }
-                    });
-
-                    return LRESULT(1);
+                    if is_exp && !is_edit {
+                        set_last_explorer_hwnd(fg);
+                        let _ = selection_worker().send(SelectionCmd::ToggleSpace);
+                        return LRESULT(1);
+                    }
                 }
             }
         }
@@ -250,6 +430,7 @@ unsafe extern "system" fn ll_keyboard_proc(
 }
 
 fn is_user_editing_text(fg: HWND) -> bool {
+    // SAFETY: Запрос GUITHREADINFO и имени класса окна фокуса в локальный буфер.
     unsafe {
         let mut gui_info = GUITHREADINFO {
             cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,

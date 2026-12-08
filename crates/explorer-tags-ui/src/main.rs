@@ -152,20 +152,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    {
-        let slider_app = app.as_weak();
-        let custom_path_for_slider = custom_icon_path_rc.clone();
-        let user_picked = user_picked_color_rc.clone();
-        app.on_hsl_slider_changed(move |hue, lightness| {
-            let rgb = hsl_to_rgb(hue, 0.85, lightness / 100.0);
-            let hex = format!("{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
-            apply_hex_color_preview(&slider_app, &custom_path_for_slider, &user_picked, &hex, true);
-            if let Some(ui) = slider_app.upgrade() {
-                ui.set_custom_color_hex(hex.into());
-            }
-        });
-    }
-
     // 6. Переключение чипсов мульти-тегов (+ авто-подстановка цвета тега по умолчанию)
     {
         let app_weak = app.as_weak();
@@ -407,7 +393,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let w = ui.get_visible_grid_width().max(540.0);
                     refresh_tag_chips_in_ui(&ui, &store, &sel, w);
 
-                    if !*user_picked_rc.borrow() && ui.get_selected_icon_index() < 0 {
+                    if !ui.get_file_only_mode() && !*user_picked_rc.borrow() && ui.get_selected_icon_index() < 0 {
                         if let Some(hex) = norm_color {
                             apply_hex_color_preview(&app_weak, &custom_path_rc, &user_picked_rc, &hex, false);
                             ui.set_custom_color_hex(hex.trim_start_matches('#').into());
@@ -652,7 +638,12 @@ fn update_folder_header(
             app.set_preview_folder_icon(resolved_icon.clone());
             *initial_icon.borrow_mut() = Some(resolved_icon);
         } else {
-            app.set_folder_name(format!("Выделено папок: {}", folders.len()).into());
+            let label = if !has_dirs {
+                format!("Выделено файлов: {}", folders.len())
+            } else {
+                format!("Выделено объектов: {}", folders.len())
+            };
+            app.set_folder_name(label.into());
             app.set_current_tag("".into());
             app.set_preview_tag_name("".into());
             app.set_has_selected_tags(false);
@@ -811,29 +802,4 @@ fn show_windows_color_picker(initial_rgb: [u8; 3]) -> Option<[u8; 3]> {
     } else {
         None
     }
-}
-
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [u8; 3] {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let h_prime = (h % 360.0) / 60.0;
-    let x = c * (1.0 - ((h_prime % 2.0) - 1.0).abs());
-    let (r1, g1, b1) = if (0.0..1.0).contains(&h_prime) {
-        (c, x, 0.0)
-    } else if (1.0..2.0).contains(&h_prime) {
-        (x, c, 0.0)
-    } else if (2.0..3.0).contains(&h_prime) {
-        (0.0, c, x)
-    } else if (3.0..4.0).contains(&h_prime) {
-        (0.0, x, c)
-    } else if (4.0..5.0).contains(&h_prime) {
-        (x, 0.0, c)
-    } else {
-        (c, 0.0, x)
-    };
-    let m = l - c / 2.0;
-    [
-        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-    ]
 }
